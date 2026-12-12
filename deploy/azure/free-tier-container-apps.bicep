@@ -32,15 +32,11 @@ resource frontendSwa 'Microsoft.Web/staticSites@2023-12-01' = {
 }
 
 // Consumption-only Container Apps Environment (uses Always-Free 180,000 vCPU-s & 360,000 GiB-s monthly grant)
-// No Log Analytics workspace attached by default to avoid unexpected Log Analytics ingestion charges above 5 GB/mo.
+// Omit appLogsConfiguration so no Log Analytics workspace is provisioned (avoids ingestion charges above 5 GB/mo).
 resource managedEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: environmentName
   location: location
-  properties: {
-    appLogsConfiguration: {
-      destination: 'none'
-    }
-  }
+  properties: {}
 }
 
 resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
