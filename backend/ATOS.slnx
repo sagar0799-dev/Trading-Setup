@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/ATOS.Api/ATOS.Api.csproj" />
+    <Project Path="src/ATOS.AppHost/ATOS.AppHost.csproj" />
     <Project Path="src/ATOS.Application/ATOS.Application.csproj" />
     <Project Path="src/ATOS.Domain/ATOS.Domain.csproj" />
     <Project Path="src/ATOS.Infrastructure/ATOS.Infrastructure.csproj" />

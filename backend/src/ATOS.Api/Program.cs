@@ -3,6 +3,8 @@ using ATOS.Application.Configuration;
 using ATOS.Infrastructure;
 using ATOS.Infrastructure.Persistence;
 using ATOS.Infrastructure.SignalR;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
@@ -14,10 +16,25 @@ builder.Configuration
     .AddUserSecrets<Program>(optional: true)
     .AddEnvironmentVariables();
 
+var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+var hasOtlp = !string.IsNullOrWhiteSpace(otlpEndpoint);
+
 builder.Host.UseSerilog((ctx, lc) => lc
     .ReadFrom.Configuration(ctx.Configuration)
     .Enrich.FromLogContext()
-    .WriteTo.Console());
+    .WriteTo.Console(),
+    writeToProviders: hasOtlp);
+
+if (hasOtlp)
+{
+    builder.Logging.AddOpenTelemetry(logging =>
+    {
+        logging.IncludeFormattedMessage = true;
+        logging.IncludeScopes = true;
+        logging.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService("ATOS.Api"));
+        logging.AddOtlpExporter();
+    });
+}
 
 builder.Services.AddControllers()
     .AddJsonOptions(opts =>
@@ -58,9 +75,24 @@ builder.Services.AddCors(opts =>
 
 builder.Services.AddOpenTelemetry()
     .ConfigureResource(r => r.AddService("ATOS.Api"))
-    .WithTracing(tracing => tracing
-        .AddAspNetCoreInstrumentation()
-        .AddHttpClientInstrumentation());
+    .WithTracing(tracing =>
+    {
+        tracing
+            .AddAspNetCoreInstrumentation(opts =>
+            {
+                opts.Filter = ctx => !ctx.Request.Path.StartsWithSegments("/health");
+            })
+            .AddHttpClientInstrumentation();
+        if (hasOtlp) tracing.AddOtlpExporter();
+    })
+    .WithMetrics(metrics =>
+    {
+        metrics
+            .AddAspNetCoreInstrumentation()
+            .AddHttpClientInstrumentation()
+            .AddRuntimeInstrumentation();
+        if (hasOtlp) metrics.AddOtlpExporter();
+    });
 
 builder.Services.AddApplication();
 var enableBgLoop = builder.Environment.EnvironmentName != "Testing";

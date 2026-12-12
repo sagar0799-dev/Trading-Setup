@@ -39,6 +39,15 @@ resource managedEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
   properties: {}
 }
 
+// Built-in Azure Managed .NET Aspire Dashboard (₹0 extra charge; OTLP traces, metrics & logs secured by Azure RBAC)
+resource aspireDashboard 'Microsoft.App/managedEnvironments/dotNetComponents@2024-10-02-preview' = {
+  name: '${environmentName}-aspire'
+  parent: managedEnv
+  properties: {
+    componentType: 'AspireDashboard'
+  }
+}
+
 resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: 'atos-backend-free'
   location: location
