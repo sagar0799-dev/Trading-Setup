@@ -1,0 +1,91 @@
+using ATOS.Application.Configuration;
+using ATOS.Application.Interfaces;
+using ATOS.Infrastructure.BackgroundServices;
+using ATOS.Infrastructure.EventBus;
+using ATOS.Infrastructure.Persistence;
+using ATOS.Infrastructure.Providers;
+using ATOS.Infrastructure.Resilience;
+using ATOS.Infrastructure.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ATOS.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration, bool enableBackgroundLoop = true)
+    {
+        services.Configure<TradingDefaultsOptions>(configuration.GetSection(TradingDefaultsOptions.SectionName));
+        services.Configure<ProvidersOptions>(configuration.GetSection(ProvidersOptions.SectionName));
+        services.Configure<SecurityOptions>(configuration.GetSection(SecurityOptions.SectionName));
+
+        var pgConn = configuration.GetConnectionString("PostgreSQL");
+        var usePostgres = !string.IsNullOrWhiteSpace(pgConn) && configuration.GetValue<bool>("UsePostgres");
+
+        services.AddDbContext<AtosDbContext>(options =>
+        {
+            if (usePostgres)
+                options.UseNpgsql(pgConn);
+            else
+                options.UseSqlite(configuration.GetConnectionString("Sqlite") ?? "Data Source=atos_trading.db");
+        });
+
+        services.AddHttpClient();
+        services.AddSingleton<IResilientHttpExecutor, ResilientHttpExecutor>();
+
+        services.AddScoped<IAtosDbContext>(sp => sp.GetRequiredService<AtosDbContext>());
+        services.AddScoped<IEventStreamPublisher, EventStreamPublisher>();
+        services.AddScoped<IRiskManagementEngine, RiskManagementEngine>();
+
+        // Real Market Data Providers (Open/Closed Principle: add new providers here without modifying MarketDataCollector)
+        services.AddScoped<IMarketDataProvider, GrowwDataProvider>();
+        services.AddScoped<IMarketDataProvider, YahooFinanceDataProvider>();
+        services.AddScoped<IMarketDataProvider, NseIndiaDataProvider>();
+        services.AddScoped<IMarketDataProvider, TejHqDataProvider>();
+
+        // Real News Providers
+        services.AddScoped<INewsProvider, NewsApiProvider>();
+        services.AddScoped<INewsProvider, GNewsProvider>();
+
+        services.AddSingleton<ShoonyaSessionStore>();
+        services.AddSingleton<GrowwSessionStore>();
+        services.AddScoped<ShoonyaClient>();
+        services.AddScoped<GrowwBrokerClient>();
+        services.AddScoped<IShoonyaClient, BrokerExecutionRouter>();
+        services.AddScoped<IMarketDataCollector, MarketDataCollector>();
+        services.AddScoped<IAiServiceClient, AiServiceClient>();
+        services.AddScoped<IPortfolioEngine, PortfolioEngine>();
+        services.AddScoped<IMarketIntelligenceEngine, MarketIntelligenceEngine>();
+
+        // Event-Driven Market Event Bus + Reactive Subscribers
+        services.AddSingleton<InMemoryMarketEventBus>();
+        services.AddSingleton<IMarketEventBus>(sp => sp.GetRequiredService<InMemoryMarketEventBus>());
+        services.AddSingleton<ShoonyaWebSocketClient>();
+        services.AddScoped<IMarketEventSubscriber, ReactivePositionMonitorSubscriber>();
+        services.AddScoped<IMarketEventSubscriber, ReactiveOrderFlowVolumeSubscriber>();
+
+        services.Configure<PortfolioOptions>(configuration.GetSection(PortfolioOptions.SectionName));
+        services.Configure<PaperTradingOptions>(configuration.GetSection(PaperTradingOptions.SectionName));
+        services.Configure<MonitoringOptions>(configuration.GetSection(MonitoringOptions.SectionName));
+        services.Configure<MarketIntelligenceOptions>(configuration.GetSection(MarketIntelligenceOptions.SectionName));
+
+        var redisConn = configuration.GetConnectionString("Redis");
+        if (!string.IsNullOrWhiteSpace(redisConn))
+        {
+            services.AddStackExchangeRedisCache(opts => opts.Configuration = redisConn);
+        }
+        else
+        {
+            services.AddDistributedMemoryCache();
+        }
+
+        if (enableBackgroundLoop)
+        {
+            services.AddHostedService(sp => sp.GetRequiredService<InMemoryMarketEventBus>());
+            services.AddHostedService<SupervisedServicesHost>();
+        }
+
+        return services;
+    }
+}

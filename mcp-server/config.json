@@ -1,0 +1,15 @@
+{
+  "backend_url": "http://localhost:5000",
+  "ai_service_url": "http://localhost:8001",
+  "timeout_seconds": 5.0,
+  "retry_count": 2,
+  "retry_delay_seconds": 0.25,
+  "default_timeframe": "5m",
+  "default_history_timeframe": "1d",
+  "default_history_count": 100,
+  "default_intraday_count": 75,
+  "default_strategy": "AdaptiveMultiFactor",
+  "default_lookback_days": 30,
+  "default_initial_capital": 1000000,
+  "default_confidence_threshold": 72.0
+}

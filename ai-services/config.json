@@ -1,0 +1,48 @@
+{
+  "service_name": "ATOS.AiServices",
+  "version": "1.0.0",
+  "indicators": {
+    "ema_fast": 20,
+    "ema_medium": 50,
+    "ema_slow": 200,
+    "rsi_period": 14,
+    "macd_fast": 12,
+    "macd_slow": 26,
+    "macd_signal": 9,
+    "bollinger_period": 20,
+    "bollinger_std_mult": 2.0,
+    "atr_period": 14,
+    "adx_period": 14,
+    "supertrend_multiplier": 3.0,
+    "ichimoku_tenkan": 9,
+    "ichimoku_kijun": 26,
+    "ichimoku_senkou_b": 52
+  },
+  "decision_weights": {
+    "technical": 0.15,
+    "price_action": 0.15,
+    "volume": 0.15,
+    "order_flow": 0.10,
+    "historical": 0.10,
+    "news": 0.10,
+    "market_trend": 0.10,
+    "sector": 0.05,
+    "volatility": 0.05,
+    "risk_reward": 0.05,
+    "ai_confidence": 0.10
+  },
+  "thresholds": {
+    "default_confidence_threshold": 72.0,
+    "default_capital": 1000000.0,
+    "default_max_risk_per_trade_percent": 0.5,
+    "min_risk_reward_ratio": 1.8,
+    "min_rvol_for_breakout": 1.15,
+    "min_volume_score": 68.0,
+    "min_technical_score": 65.0,
+    "min_historical_score": 60.0,
+    "max_atr_percent_for_trade": 3.0,
+    "atr_stop_multiplier": 1.15,
+    "min_stop_percent": 0.006,
+    "target_reward_multiplier": 2.2
+  }
+}

@@ -1,0 +1,43 @@
+# Lightweight Zero-Paid-DB Docker Compose for Azure 12-Month Free B1s Linux VM (1 vCPU, 1 GiB RAM)
+# Uses SQLite persisted on disk + In-Memory Cache instead of heavy Postgres/Redis containers.
+
+services:
+  ai-services:
+    build:
+      context: ../ai-services
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    mem_limit: 420m
+    depends_on:
+      - ai-services
+    volumes:
+      - atos_data:/app/data
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:5000
+      - UsePostgres=false
+      - ConnectionStrings__Sqlite=Data Source=/app/data/atos_trading.db
+      - AI_SERVICE_URL=http://ai-services:8001
+      - SHOONYA_TOTP=${SHOONYA_TOTP:-}
+
+  frontend:
+    build:
+      context: ../frontend
+    restart: unless-stopped
+    mem_limit: 96m
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  atos_data:
