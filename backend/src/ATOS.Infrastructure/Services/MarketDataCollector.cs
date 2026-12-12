@@ -12,7 +12,8 @@ namespace ATOS.Infrastructure.Services;
 
 /// <summary>
 /// Orchestrates real IMarketDataProvider and INewsProvider implementations via Dependency Injection.
-/// Persists all fetched market quotes, OHLCV candles, and news in the local proprietary database.
+/// Uses ILiveRuntimeCache for high-frequency quote ticks and telemetry while persisting durable snapshots,
+/// OHLCV candles, and news in the configured database.
 /// </summary>
 public class MarketDataCollector : IMarketDataCollector
 {
@@ -22,6 +23,8 @@ public class MarketDataCollector : IMarketDataCollector
     private readonly IEventStreamPublisher _events;
     private readonly IMarketEventBus _eventBus;
     private readonly TradingDefaultsOptions _defaults;
+    private readonly MonitoringOptions _monitoringOpts;
+    private readonly ILiveRuntimeCache? _runtimeCache;
     private readonly ILogger<MarketDataCollector> _logger;
 
     public MarketDataCollector(
@@ -31,7 +34,9 @@ public class MarketDataCollector : IMarketDataCollector
         IEventStreamPublisher events,
         IMarketEventBus eventBus,
         IOptions<TradingDefaultsOptions> defaults,
-        ILogger<MarketDataCollector> logger)
+        ILogger<MarketDataCollector> logger,
+        IOptions<MonitoringOptions>? monitoringOpts = null,
+        ILiveRuntimeCache? runtimeCache = null)
     {
         _db = db;
         _marketProviders = marketProviders.OrderBy(p => p.Priority).ToList();
@@ -39,15 +44,36 @@ public class MarketDataCollector : IMarketDataCollector
         _events = events;
         _eventBus = eventBus;
         _defaults = defaults.Value;
+        _monitoringOpts = monitoringOpts?.Value ?? new MonitoringOptions();
+        _runtimeCache = runtimeCache;
         _logger = logger;
     }
 
-    public async Task<IReadOnlyList<MarketQuoteSnapshot>> RefreshQuotesAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<MarketQuoteSnapshot>> RefreshQuotesAsync(CancellationToken ct = default) =>
+        RefreshQuotesAsync(persistToDb: !_monitoringOpts.KeepLiveTelemetryInMemory, ct);
+
+    public async Task<IReadOnlyList<MarketQuoteSnapshot>> RefreshQuotesAsync(bool persistToDb, CancellationToken ct = default)
     {
         var correlationId = Guid.NewGuid().ToString("N")[..12];
-        var settings = await _db.SystemSettings.FirstOrDefaultAsync(ct);
+        var settings = await GetCachedSettingsAsync(ct);
         var exchange = _defaults.DefaultExchange;
-        var quotes = await _db.MarketQuotes.ToListAsync(ct);
+
+        var shouldWriteQuotesToDb = persistToDb
+            || !_monitoringOpts.KeepLiveTelemetryInMemory
+            || (_runtimeCache?.ShouldFlushQuotesToDb(_monitoringOpts.QuoteDbFlushIntervalMinutes) ?? false);
+
+        List<MarketQuoteSnapshot> quotes;
+        if (!shouldWriteQuotesToDb && _runtimeCache != null)
+        {
+            var cachedQuotes = _runtimeCache.GetQuotesSnapshot();
+            quotes = cachedQuotes.Count > 0
+                ? cachedQuotes.ToList()
+                : await _db.MarketQuotes.AsNoTracking().ToListAsync(ct);
+        }
+        else
+        {
+            quotes = await _db.MarketQuotes.ToListAsync(ct);
+        }
 
         var trackedSymbols = (settings?.TrackedSymbolsCsv ?? _defaults.TrackedSymbolsCsv)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -74,7 +100,7 @@ public class MarketDataCollector : IMarketDataCollector
                     var existing = quotes.FirstOrDefault(q => q.Symbol == sym);
                     if (existing == null)
                     {
-                        _db.MarketQuotes.Add(fetched);
+                        if (shouldWriteQuotesToDb) _db.MarketQuotes.Add(fetched);
                         quotes.Add(fetched);
                         existing = fetched;
                     }
@@ -123,8 +149,16 @@ public class MarketDataCollector : IMarketDataCollector
             }
         }
 
-        await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("[{CorrelationId}] RefreshQuotesAsync finished: {UpdatedCount} quotes updated across providers.", correlationId, updatedCount);
+        _runtimeCache?.UpsertQuotes(quotes);
+
+        if (shouldWriteQuotesToDb)
+        {
+            await _db.SaveChangesAsync(ct);
+            _runtimeCache?.MarkQuotesFlushedToDb();
+        }
+
+        _logger.LogInformation("[{CorrelationId}] RefreshQuotesAsync finished: {UpdatedCount} quotes updated (dbWrite={DbWrite}).",
+            correlationId, updatedCount, shouldWriteQuotesToDb);
         return quotes;
     }
 
@@ -182,11 +216,12 @@ public class MarketDataCollector : IMarketDataCollector
     public async Task<IReadOnlyList<NewsArticle>> RefreshNewsAsync(CancellationToken ct = default)
     {
         var correlationId = Guid.NewGuid().ToString("N")[..12];
-        var settings = await _db.SystemSettings.FirstOrDefaultAsync(ct);
+        var settings = await GetCachedSettingsAsync(ct);
         var symbols = (settings?.TrackedSymbolsCsv ?? _defaults.TrackedSymbolsCsv)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
 
+        var persistedAny = false;
         foreach (var provider in _newsProviders.Where(p => p.IsEnabled))
         {
             var sw = Stopwatch.StartNew();
@@ -195,18 +230,29 @@ public class MarketDataCollector : IMarketDataCollector
 
             if (fetched.Count > 0)
             {
-                var recentTitles = await _db.NewsArticles
-                    .OrderByDescending(n => n.PublishedAtUtc)
-                    .Take(50)
-                    .Select(n => n.Title)
-                    .ToListAsync(ct);
-                var titleSet = recentTitles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                // Skip DB reads/writes completely when all fetched news headlines are already known in memory
+                var unseenCandidates = _runtimeCache == null
+                    ? fetched.ToList()
+                    : fetched.Where(a => !_runtimeCache.IsNewsTitleSeen(a.Title)).ToList();
 
-                var newArticles = fetched.Where(a => !titleSet.Contains(a.Title)).ToList();
-                if (newArticles.Count > 0)
+                if (unseenCandidates.Count > 0)
                 {
-                    _db.NewsArticles.AddRange(newArticles);
-                    await _db.SaveChangesAsync(ct);
+                    var recentTitles = await _db.NewsArticles
+                        .OrderByDescending(n => n.PublishedAtUtc)
+                        .Take(50)
+                        .Select(n => n.Title)
+                        .ToListAsync(ct);
+                    _runtimeCache?.TrackNewsTitles(recentTitles);
+
+                    var titleSet = recentTitles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var newArticles = unseenCandidates.Where(a => !titleSet.Contains(a.Title)).ToList();
+                    if (newArticles.Count > 0)
+                    {
+                        _db.NewsArticles.AddRange(newArticles);
+                        await _db.SaveChangesAsync(ct);
+                        _runtimeCache?.TrackNewsTitles(newArticles.Select(a => a.Title));
+                        persistedAny = true;
+                    }
                 }
 
                 await UpdateDataSourceTelemetryAsync(
@@ -219,11 +265,35 @@ public class MarketDataCollector : IMarketDataCollector
             }
         }
 
+        if (!persistedAny && _monitoringOpts.KeepLiveTelemetryInMemory)
+        {
+            return Array.Empty<NewsArticle>();
+        }
+
         return await _db.NewsArticles.OrderByDescending(n => n.PublishedAtUtc).Take(20).ToListAsync(ct);
+    }
+
+    private async Task<SystemSettings?> GetCachedSettingsAsync(CancellationToken ct)
+    {
+        if (_runtimeCache != null)
+        {
+            var cached = _runtimeCache.TryGetSettings();
+            if (cached != null) return cached;
+        }
+
+        var settings = await _db.SystemSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (settings != null) _runtimeCache?.SetSettings(settings);
+        return settings;
     }
 
     private async Task UpdateDataSourceTelemetryAsync(string sourceName, DataSourceStatus status, double latencyMs, string? error, string logLine, CancellationToken ct)
     {
+        _runtimeCache?.UpsertDataSourceTelemetry(sourceName, status, latencyMs, error, logLine);
+        if (_monitoringOpts.KeepLiveTelemetryInMemory && _runtimeCache != null)
+        {
+            return;
+        }
+
         var src = await _db.DataSourceStates.FirstOrDefaultAsync(d => d.SourceName == sourceName, ct);
         if (src == null) return;
 

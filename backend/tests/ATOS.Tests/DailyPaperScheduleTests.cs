@@ -24,13 +24,16 @@ public class DailyPaperScheduleTests : IClassFixture<TradingApiWebFactory>
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AtosDbContext>();
         var shoonya = scope.ServiceProvider.GetRequiredService<IShoonyaClient>();
+        var collector = scope.ServiceProvider.GetRequiredService<IMarketDataCollector>();
+        var intelligence = scope.ServiceProvider.GetRequiredService<IMarketIntelligenceEngine>();
         var portfolio = scope.ServiceProvider.GetRequiredService<IPortfolioEngine>();
         var events = scope.ServiceProvider.GetRequiredService<IEventStreamPublisher>();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
         var paperOpts = scope.ServiceProvider.GetRequiredService<IOptions<PaperTradingOptions>>();
+        var monitoringOpts = scope.ServiceProvider.GetRequiredService<IOptions<MonitoringOptions>>();
         var defaults = scope.ServiceProvider.GetRequiredService<IOptions<TradingDefaultsOptions>>();
 
-        var svc = new DailyPaperScheduleService(db, shoonya, portfolio, events, mediator, paperOpts, defaults);
+        var svc = new DailyPaperScheduleService(db, shoonya, collector, intelligence, portfolio, events, mediator, paperOpts, monitoringOpts, defaults);
 
         var settings = await db.SystemSettings.FirstAsync();
         settings.PaperTradingMode = true;
@@ -39,6 +42,7 @@ public class DailyPaperScheduleTests : IClassFixture<TradingApiWebFactory>
         settings.AutoTradingEnabled = false;
         settings.AutoDailyPaperSchedule = true;
         settings.LastAutoPaperSessionDateIst = null;
+        settings.LastPreMarketPrepDateIst = null;
         settings.TradingStartIst = "10:00";
         settings.TradingEndIst = "15:00";
         settings.ShoonyaUserId = string.Empty;
@@ -63,9 +67,10 @@ public class DailyPaperScheduleTests : IClassFixture<TradingApiWebFactory>
         await svc.EvaluateAndApplyAsync(saturday1030IstUtc);
         Assert.False(settings.PaperTradingStarted);
 
-        // Monday 09:50 IST = 04:20 UTC -> before 10:00 AM IST -> must NOT start yet
+        // Monday 09:50 IST = 04:20 UTC -> runs Pre-Market Prep (news/quotes/ranking), does NOT start trading before 10:00 AM IST
         var monday0950IstUtc = new DateTime(2026, 12, 14, 4, 20, 0, DateTimeKind.Utc);
         await svc.EvaluateAndApplyAsync(monday0950IstUtc);
+        Assert.Equal("2026-12-14", settings.LastPreMarketPrepDateIst);
         Assert.False(settings.PaperTradingStarted);
 
         // Monday 10:05 IST -> MUST auto-start Paper Trading & connect Shoonya Paper Gateway

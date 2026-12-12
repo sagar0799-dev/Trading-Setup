@@ -16,12 +16,18 @@ public sealed class GetDashboardQueryHandler : IRequestHandler<GetDashboardQuery
     private readonly IAtosDbContext _db;
     private readonly IRiskManagementEngine _riskEngine;
     private readonly TradingDefaultsOptions _defaults;
+    private readonly ILiveRuntimeCache? _runtimeCache;
 
-    public GetDashboardQueryHandler(IAtosDbContext db, IRiskManagementEngine riskEngine, IOptions<TradingDefaultsOptions> defaults)
+    public GetDashboardQueryHandler(
+        IAtosDbContext db,
+        IRiskManagementEngine riskEngine,
+        IOptions<TradingDefaultsOptions> defaults,
+        ILiveRuntimeCache? runtimeCache = null)
     {
         _db = db;
         _riskEngine = riskEngine;
         _defaults = defaults.Value;
+        _runtimeCache = runtimeCache;
     }
 
     public async Task<DashboardDto> Handle(GetDashboardQuery request, CancellationToken ct)
@@ -32,6 +38,7 @@ public sealed class GetDashboardQueryHandler : IRequestHandler<GetDashboardQuery
         var openPositions = await _db.Positions.Where(p => p.IsOpen).OrderByDescending(p => p.OpenedAtUtc).ToListAsync(ct);
         var agents = await _db.AgentStates.OrderBy(a => a.AgentName).ToListAsync(ct);
         var dataSources = await _db.DataSourceStates.OrderBy(d => d.SourceName).ToListAsync(ct);
+        _runtimeCache?.ApplyDataSourceTelemetry(dataSources);
         var recentNews = await _db.NewsArticles.OrderByDescending(n => n.PublishedAtUtc).Take(10).ToListAsync(ct);
         var latestDecision = await _db.TradeDecisions.OrderByDescending(d => d.TimestampUtc).FirstOrDefaultAsync(ct);
 

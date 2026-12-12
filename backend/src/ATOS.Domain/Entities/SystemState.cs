@@ -45,6 +45,7 @@ public class SystemSettings : BaseEntity
     public bool AutoTradingEnabled { get; set; } = false;
     public bool AutoDailyPaperSchedule { get; set; } = true;
     public string? LastAutoPaperSessionDateIst { get; set; }
+    public string? LastPreMarketPrepDateIst { get; set; }
     public string TradingStartIst { get; set; } = "10:00";
     public string TradingEndIst { get; set; } = "15:00";
     public string ActiveStrategy { get; set; } = "AdaptiveMultiFactor";

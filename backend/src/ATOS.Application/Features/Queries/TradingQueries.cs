@@ -59,11 +59,18 @@ public sealed record GetScannerQuery : IRequest<IReadOnlyList<MarketQuoteSnapsho
 public sealed class GetScannerQueryHandler : IRequestHandler<GetScannerQuery, IReadOnlyList<MarketQuoteSnapshot>>
 {
     private readonly IAtosDbContext _db;
-    public GetScannerQueryHandler(IAtosDbContext db) => _db = db;
+    private readonly ILiveRuntimeCache? _runtimeCache;
+
+    public GetScannerQueryHandler(IAtosDbContext db, ILiveRuntimeCache? runtimeCache = null)
+    {
+        _db = db;
+        _runtimeCache = runtimeCache;
+    }
 
     public async Task<IReadOnlyList<MarketQuoteSnapshot>> Handle(GetScannerQuery request, CancellationToken ct)
     {
-        var list = await _db.MarketQuotes.ToListAsync(ct);
+        var live = _runtimeCache?.GetQuotesSnapshot();
+        var list = live is { Count: > 0 } ? live : await _db.MarketQuotes.AsNoTracking().ToListAsync(ct);
         return list.OrderByDescending(q => q.LatestAiScore).ThenBy(q => q.Symbol).ToList();
     }
 }

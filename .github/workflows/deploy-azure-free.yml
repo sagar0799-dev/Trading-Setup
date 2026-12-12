@@ -55,6 +55,7 @@ jobs:
         env:
           BACKEND_IMAGE: ${{ steps.img.outputs.name }}
           PG_CONN: ${{ secrets.NEON_POSTGRES_CONNECTION_STRING }}
+          CRED_KEY: ${{ secrets.CREDENTIAL_ENCRYPTION_KEY }}
           TOTP_SEC: ${{ secrets.SHOONYA_TOTP_SECRET }}
         run: |
           BACKEND_URL=$(az deployment group create \
@@ -64,6 +65,7 @@ jobs:
               backendImage="$BACKEND_IMAGE" \
               swaLocation="${{ env.SWA_LOCATION }}" \
               postgresConnectionString="$PG_CONN" \
+              credentialEncryptionKey="$CRED_KEY" \
               shoonyaTotpSecret="$TOTP_SEC" \
             --query "properties.outputs.backendUrl.value" \
             -o tsv)

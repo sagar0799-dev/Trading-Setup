@@ -6,6 +6,7 @@ using ATOS.Infrastructure.Persistence;
 using ATOS.Infrastructure.Providers;
 using ATOS.Infrastructure.Resilience;
 using ATOS.Infrastructure.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,19 +21,38 @@ public static class DependencyInjection
         services.Configure<ProvidersOptions>(configuration.GetSection(ProvidersOptions.SectionName));
         services.Configure<SecurityOptions>(configuration.GetSection(SecurityOptions.SectionName));
 
+        var sqlConn = configuration.GetConnectionString("AzureSql") ?? configuration.GetConnectionString("SqlServer");
+        var useAzureSql = !string.IsNullOrWhiteSpace(sqlConn)
+            && (configuration.GetValue<bool>("UseAzureSql") || configuration.GetValue<bool>("UseSqlServer"));
         var pgConn = configuration.GetConnectionString("PostgreSQL");
-        var usePostgres = !string.IsNullOrWhiteSpace(pgConn) && configuration.GetValue<bool>("UsePostgres");
+        var usePostgres = !useAzureSql && !string.IsNullOrWhiteSpace(pgConn) && configuration.GetValue<bool>("UsePostgres");
+
+        services.AddSingleton<ILiveRuntimeCache, InMemoryLiveRuntimeCache>();
 
         services.AddDbContext<AtosDbContext>(options =>
         {
-            if (usePostgres)
+            if (useAzureSql)
+            {
+                options.UseSqlServer(sqlConn, sql =>
+                {
+                    sql.CommandTimeout(45);
+                    sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(15), errorNumbersToAdd: null);
+                });
+            }
+            else if (usePostgres)
+            {
                 options.UseNpgsql(pgConn);
+            }
             else
+            {
                 options.UseSqlite(configuration.GetConnectionString("Sqlite") ?? "Data Source=atos_trading.db");
+            }
         });
 
         services.AddHttpClient();
-        services.AddDataProtection();
+        services.AddDataProtection()
+            .SetApplicationName("ATOS-Trading-OS")
+            .PersistKeysToDbContext<AtosDbContext>();
         services.AddSingleton<ISecretProtector, SecretProtector>();
         services.AddSingleton<IResilientHttpExecutor, ResilientHttpExecutor>();
 

@@ -1,17 +1,59 @@
-name: Market Hours Paper Trading Keepalive (10:00 - 15:00 IST)
+name: Market Hours Azure Start & Shutdown Lifecycle (09:05 - 15:10 IST)
 
 on:
   workflow_dispatch:
+    inputs:
+      action:
+        description: 'start (pre-market) or stop (post-close scale to zero)'
+        required: true
+        default: 'start'
+        type: choice
+        options:
+          - start
+          - stop
   schedule:
-    # Mon-Fri 09:55 to 15:05 IST = 04:25 to 09:35 UTC
-    - cron: '25,40,55 4 * * 1-5'
-    - cron: '*/15 5-8 * * 1-5'
-    - cron: '0,15,30 9 * * 1-5'
+    # 03:35 UTC = 09:05 IST Mon-Fri (Start container for Pre-Market news/candles/ranking before 10 AM)
+    - cron: '35 3 * * 1-5'
+    # 09:40 UTC = 15:10 IST Mon-Fri (Scale container back to minReplicas=0 after 3 PM sell & AI learning)
+    - cron: '40 9 * * 1-5'
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  SUBSCRIPTION_ID: 1fb94ec8-0cc9-4349-bca8-f06f24e915df
+  RESOURCE_GROUP: atos-free-rg
+  CONTAINER_APP: atos-backend-free
 
 jobs:
-  wake-atos-backend:
+  manage-market-lifecycle:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping ATOS backend health to keep market-hours paper engine active (within Always-Free quota)
+      - name: Log in to Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: 5f0d93a6-7349-43f3-a20b-f178d5968d01
+          tenant-id: 8e4f6933-48a1-420c-8da8-582b76a258fc
+          subscription-id: ${{ env.SUBSCRIPTION_ID }}
+
+      - name: Determine start vs shutdown action
+        id: mode
         run: |
-          curl -fsS --max-time 30 https://atos-backend-free.bravehill-4e1b4092.centralindia.azurecontainerapps.io/health
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            MIN_REP=$([ "${{ inputs.action }}" = "start" ] && echo 1 || echo 0)
+          elif [ "$(date -u +%H)" -lt 6 ]; then
+            MIN_REP=1
+          else
+            MIN_REP=0
+          fi
+          echo "min_replicas=$MIN_REP" >> "$GITHUB_OUTPUT"
+
+      - name: Update Azure Container App minReplicas (${{ steps.mode.outputs.min_replicas }})
+        run: |
+          URI="https://management.azure.com/subscriptions/${{ env.SUBSCRIPTION_ID }}/resourceGroups/${{ env.RESOURCE_GROUP }}/providers/Microsoft.App/containerApps/${{ env.CONTAINER_APP }}?api-version=2024-03-01"
+          az rest --method patch --uri "$URI" --headers "Content-Type=application/json" \
+            --body "{\"properties\":{\"template\":{\"scale\":{\"minReplicas\":${{ steps.mode.outputs.min_replicas }},\"maxReplicas\":1}}}}"
+          if [ "${{ steps.mode.outputs.min_replicas }}" = "1" ]; then
+            curl -fsS --max-time 45 "https://atos-backend-free.bravehill-4e1b4092.centralindia.azurecontainerapps.io/health"
+          fi

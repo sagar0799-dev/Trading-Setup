@@ -10,11 +10,13 @@ public class PortfolioController : ControllerBase
 {
     private readonly IPortfolioEngine _portfolio;
     private readonly IAtosDbContext _db;
+    private readonly ILiveRuntimeCache _runtimeCache;
 
-    public PortfolioController(IPortfolioEngine portfolio, IAtosDbContext db)
+    public PortfolioController(IPortfolioEngine portfolio, IAtosDbContext db, ILiveRuntimeCache runtimeCache)
     {
         _portfolio = portfolio;
         _db = db;
+        _runtimeCache = runtimeCache;
     }
 
     [HttpGet("allocation")]
@@ -84,6 +86,10 @@ public class PortfolioController : ControllerBase
         Ok(await _db.MarketCloseReports.OrderByDescending(r => r.GeneratedAtUtc).Take(30).ToListAsync(ct));
 
     [HttpGet("services")]
-    public async Task<IActionResult> GetSupervisedServices(CancellationToken ct) =>
-        Ok(await _db.BackgroundServiceHealths.OrderBy(s => s.ServiceName).ToListAsync(ct));
+    public async Task<IActionResult> GetSupervisedServices(CancellationToken ct)
+    {
+        var live = _runtimeCache.GetServiceHealths();
+        if (live.Count > 0) return Ok(live);
+        return Ok(await _db.BackgroundServiceHealths.OrderBy(s => s.ServiceName).ToListAsync(ct));
+    }
 }

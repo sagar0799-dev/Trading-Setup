@@ -53,7 +53,7 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
         var quote = await _db.MarketQuotes.FirstOrDefaultAsync(q => q.Symbol == symbol, ct);
         if (quote == null)
         {
-            await _collector.RefreshQuotesAsync(ct);
+            await _collector.RefreshQuotesAsync(persistToDb: true, ct);
             quote = await _db.MarketQuotes.FirstOrDefaultAsync(q => q.Symbol == symbol, ct)
                 ?? throw new InvalidOperationException($"Symbol {symbol} not found in market feed.");
         }

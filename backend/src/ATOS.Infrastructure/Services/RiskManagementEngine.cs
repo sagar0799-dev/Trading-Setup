@@ -35,7 +35,9 @@ public class RiskManagementEngine : IRiskManagementEngine
         }
 
         var openPositions = await _db.Positions.Where(p => p.IsOpen).ToListAsync(ct);
-        session.UnrealizedPnl = openPositions.Sum(p => p.UnrealizedPnl);
+        var newUnrealized = openPositions.Sum(p => p.UnrealizedPnl);
+        var changed = session.UnrealizedPnl != newUnrealized;
+        session.UnrealizedPnl = newUnrealized;
         var currentDailyPnl = session.TotalPnl;
         var capital = settings.TotalCapital <= 0 ? 1m : settings.TotalCapital;
 
@@ -44,9 +46,13 @@ public class RiskManagementEngine : IRiskManagementEngine
 
         if (settings.KillSwitchActive)
         {
-            session.TradingHalted = true;
-            session.HaltReason = "Kill Switch Active";
-            await _db.SaveChangesAsync(ct);
+            if (!session.TradingHalted || session.HaltReason != "Kill Switch Active")
+            {
+                session.TradingHalted = true;
+                session.HaltReason = "Kill Switch Active";
+                changed = true;
+            }
+            if (changed) await _db.SaveChangesAsync(ct);
             return (false, "Kill Switch is active.", session);
         }
 
@@ -60,6 +66,10 @@ public class RiskManagementEngine : IRiskManagementEngine
                 await _db.SaveChangesAsync(ct);
                 await _events.PublishAsync(EventCategory.Risk, EventSeverity.Critical, "RiskManagementAgent",
                     "DAILY LOSS LIMIT HIT (1%)", session.HaltReason, null, new { currentDailyPnl, maxDailyLoss }, ct: ct);
+            }
+            else if (changed)
+            {
+                await _db.SaveChangesAsync(ct);
             }
             return (false, session.HaltReason ?? "Daily loss limit reached.", session);
         }
@@ -75,12 +85,20 @@ public class RiskManagementEngine : IRiskManagementEngine
                 await _events.PublishAsync(EventCategory.Risk, EventSeverity.Success, "RiskManagementAgent",
                     "DAILY TARGET ACHIEVED (3-4%)", session.HaltReason, null, new { currentDailyPnl, minDailyTarget }, ct: ct);
             }
+            else if (changed)
+            {
+                await _db.SaveChangesAsync(ct);
+            }
             return (false, session.HaltReason ?? "Daily target reached.", session);
         }
 
-        session.TradingHalted = false;
-        session.HaltReason = null;
-        await _db.SaveChangesAsync(ct);
+        if (session.TradingHalted || session.HaltReason != null)
+        {
+            session.TradingHalted = false;
+            session.HaltReason = null;
+            changed = true;
+        }
+        if (changed) await _db.SaveChangesAsync(ct);
         return (true, "Risk checks green.", session);
     }
 

@@ -19,19 +19,22 @@ public sealed class MarketIntelligenceEngine : IMarketIntelligenceEngine
     private readonly MarketIntelligenceOptions _intelOpts;
     private readonly PortfolioOptions _portfolioOpts;
     private readonly TradingDefaultsOptions _defaults;
+    private readonly ILiveRuntimeCache? _runtimeCache;
 
     public MarketIntelligenceEngine(
         IAtosDbContext db,
         IEventStreamPublisher events,
         IOptions<MarketIntelligenceOptions> intelOpts,
         IOptions<PortfolioOptions> portfolioOpts,
-        IOptions<TradingDefaultsOptions> defaults)
+        IOptions<TradingDefaultsOptions> defaults,
+        ILiveRuntimeCache? runtimeCache = null)
     {
         _db = db;
         _events = events;
         _intelOpts = intelOpts.Value;
         _portfolioOpts = portfolioOpts.Value;
         _defaults = defaults.Value;
+        _runtimeCache = runtimeCache;
     }
 
     private string ResolveSector(string symbol) =>
@@ -42,8 +45,9 @@ public sealed class MarketIntelligenceEngine : IMarketIntelligenceEngine
 
     public async Task<MarketIntelligenceSnapshotDto> GetSnapshotAsync(CancellationToken ct = default)
     {
-        var quotes = await _db.MarketQuotes.ToListAsync(ct);
-        var candles = await _db.MarketCandles.OrderByDescending(c => c.TimestampUtc).Take(600).ToListAsync(ct);
+        var liveQuotes = _runtimeCache?.GetQuotesSnapshot();
+        var quotes = liveQuotes is { Count: > 0 } ? liveQuotes.ToList() : await _db.MarketQuotes.AsNoTracking().ToListAsync(ct);
+        var candles = await _db.MarketCandles.AsNoTracking().OrderByDescending(c => c.TimestampUtc).Take(600).ToListAsync(ct);
 
         var avgVolBySym = candles
             .GroupBy(c => c.Symbol)
@@ -244,8 +248,13 @@ public sealed class MarketIntelligenceEngine : IMarketIntelligenceEngine
 
     public async Task<IReadOnlyList<DiscoveredPattern>> RunPatternDiscoveryAsync(CancellationToken ct = default)
     {
+        var todayIst = DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes).ToString("yyyy-MM-dd");
         var memories = await _db.MarketMemories.ToListAsync(ct);
-        if (memories.Count == 0) return Array.Empty<DiscoveredPattern>();
+        if (memories.Count == 0)
+        {
+            _runtimeCache?.MarkPatternDiscoveryDone(todayIst);
+            return Array.Empty<DiscoveredPattern>();
+        }
 
         // Data-driven grouping by (Sector, MoveCategory, Sentiment) without hardcoded rules
         var clusters = memories
@@ -301,6 +310,7 @@ public sealed class MarketIntelligenceEngine : IMarketIntelligenceEngine
         }
 
         await _db.SaveChangesAsync(ct);
+        _runtimeCache?.MarkPatternDiscoveryDone(todayIst);
         return discovered.OrderByDescending(p => p.ConfidenceScore).ToList();
     }
 

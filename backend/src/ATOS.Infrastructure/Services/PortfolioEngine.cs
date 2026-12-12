@@ -19,6 +19,7 @@ public sealed class PortfolioEngine : IPortfolioEngine
     private readonly PortfolioOptions _portfolioOpts;
     private readonly PaperTradingOptions _paperOpts;
     private readonly TradingDefaultsOptions _defaults;
+    private readonly ILiveRuntimeCache? _runtimeCache;
 
     public PortfolioEngine(
         IAtosDbContext db,
@@ -27,7 +28,8 @@ public sealed class PortfolioEngine : IPortfolioEngine
         IEventStreamPublisher events,
         IOptions<PortfolioOptions> portfolioOpts,
         IOptions<PaperTradingOptions> paperOpts,
-        IOptions<TradingDefaultsOptions> defaults)
+        IOptions<TradingDefaultsOptions> defaults,
+        ILiveRuntimeCache? runtimeCache = null)
     {
         _db = db;
         _collector = collector;
@@ -36,6 +38,7 @@ public sealed class PortfolioEngine : IPortfolioEngine
         _portfolioOpts = portfolioOpts.Value;
         _paperOpts = paperOpts.Value;
         _defaults = defaults.Value;
+        _runtimeCache = runtimeCache;
     }
 
     public string ResolveSector(string symbol) =>
@@ -138,10 +141,15 @@ public sealed class PortfolioEngine : IPortfolioEngine
 
     public async Task<IReadOnlyList<RotationRecommendation>> EvaluateRotationsAsync(CancellationToken ct = default)
     {
+        if (_runtimeCache?.TryGetHasOpenPositions() == false)
+            return Array.Empty<RotationRecommendation>();
+
         var openPositions = await _db.Positions.Where(p => p.IsOpen).ToListAsync(ct);
+        _runtimeCache?.SetHasOpenPositions(openPositions.Count > 0);
         if (openPositions.Count == 0) return Array.Empty<RotationRecommendation>();
 
-        var quotes = await _db.MarketQuotes.ToListAsync(ct);
+        var liveQuotes = _runtimeCache?.GetQuotesSnapshot();
+        var quotes = liveQuotes is { Count: > 0 } ? liveQuotes.ToList() : await _db.MarketQuotes.AsNoTracking().ToListAsync(ct);
         var heldSymbols = openPositions.Select(p => p.Symbol).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var bestUnheld = quotes
             .Where(q => !heldSymbols.Contains(q.Symbol) && q.LatestDecision == "BUY")
@@ -401,8 +409,8 @@ public sealed class PortfolioEngine : IPortfolioEngine
     public async Task<MarketCloseReport> RunMarketCloseProcessingAsync(CancellationToken ct = default, string? tradingDateIst = null)
     {
         var corrId = Guid.NewGuid().ToString("N")[..12];
-        await _collector.RefreshQuotesAsync(ct);
-        var quotes = await _db.MarketQuotes.ToListAsync(ct);
+        await _collector.RefreshQuotesAsync(persistToDb: true, ct);
+        var quotes = await _db.MarketQuotes.AsNoTracking().ToListAsync(ct);
         foreach (var q in quotes)
         {
             await _intelligence.EvaluateQuoteMoveAsync(q, corrId, ct);

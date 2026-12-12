@@ -15,17 +15,20 @@ public class TelemetryController : ControllerBase
     private readonly IMediator _mediator;
     private readonly IMarketDataCollector _collector;
     private readonly IEventStreamPublisher _events;
+    private readonly ILiveRuntimeCache _runtimeCache;
 
     public TelemetryController(
         IAtosDbContext db,
         IMediator mediator,
         IMarketDataCollector collector,
-        IEventStreamPublisher events)
+        IEventStreamPublisher events,
+        ILiveRuntimeCache runtimeCache)
     {
         _db = db;
         _mediator = mediator;
         _collector = collector;
         _events = events;
+        _runtimeCache = runtimeCache;
     }
 
     [HttpGet("agents")]
@@ -52,8 +55,12 @@ public class TelemetryController : ControllerBase
     }
 
     [HttpGet("data-sources")]
-    public async Task<IActionResult> GetDataSources(CancellationToken ct) =>
-        Ok(await _db.DataSourceStates.OrderBy(d => d.SourceName).ToListAsync(ct));
+    public async Task<IActionResult> GetDataSources(CancellationToken ct)
+    {
+        var list = await _db.DataSourceStates.OrderBy(d => d.SourceName).ToListAsync(ct);
+        _runtimeCache.ApplyDataSourceTelemetry(list);
+        return Ok(list);
+    }
 
     [HttpPost("data-sources/refresh")]
     public async Task<IActionResult> RefreshDataSources(CancellationToken ct)

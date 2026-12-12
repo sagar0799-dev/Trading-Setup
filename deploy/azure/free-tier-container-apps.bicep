@@ -10,9 +10,22 @@ param backendImage string = 'ghcr.io/replace-with-your-user/atos-backend:latest'
 @description('Static Web App region (Azure Static Web Apps Free supports: eastasia, southeastasia, centralus, eastus2, westeurope, westus2)')
 param swaLocation string = 'eastasia'
 
-@description('Optional free external PostgreSQL connection string (Neon / Supabase free tier) for persistence across scale-to-zero restarts. Leave empty to use local SQLite.')
+@description('Optional free external PostgreSQL connection string (Neon / Supabase free tier). Leave empty to use Azure SQL Free Offer.')
 @secure()
 param postgresConnectionString string = ''
+
+@description('Enable lifetime Always-Free Azure SQL Database Serverless offer (100,000 vCore-s/mo + 32 GB, AutoPause cap = INR 0)')
+param enableAzureSqlFree bool = true
+
+@description('Azure SQL Server name (globally unique)')
+param sqlServerName string = 'atos-sql-${uniqueString(resourceGroup().id)}'
+
+@description('Azure SQL Database name')
+param sqlDatabaseName string = 'atos_trading'
+
+@description('Optional persistent AES-256 encryption key for stored broker/news credentials')
+@secure()
+param credentialEncryptionKey string = ''
 
 @description('Optional Shoonya TOTP secret if using automated live login')
 @secure()
@@ -34,6 +47,7 @@ param authAllowedEmail string = 'sagar.vyavhare0799@gmail.com'
 param authAllowedObjectId string = '21df428c-f65b-471e-87dd-4dc56aff7bc5'
 
 var usePostgres = !empty(postgresConnectionString)
+var useAzureSql = !usePostgres && enableAzureSqlFree
 
 // Always Free Static Web App for React Dashboard (100 GB/mo bandwidth, hard-capped on Free SKU — never bills overages)
 resource frontendSwa 'Microsoft.Web/staticSites@2023-12-01' = {
@@ -54,7 +68,7 @@ resource managedEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
   properties: {}
 }
 
-// Built-in Azure Managed .NET Aspire Dashboard (₹0 extra charge; OTLP traces, metrics & logs secured by Azure RBAC)
+// Built-in Azure Managed .NET Aspire Dashboard (INR 0 extra charge; OTLP traces, metrics & logs secured by Azure RBAC)
 resource aspireDashboard 'Microsoft.App/managedEnvironments/dotNetComponents@2024-10-02-preview' = {
   name: '${environmentName}-aspire'
   parent: managedEnv
@@ -63,9 +77,63 @@ resource aspireDashboard 'Microsoft.App/managedEnvironments/dotNetComponents@202
   }
 }
 
+// Lifetime Free Azure SQL Server & Serverless Database (Entra-only auth — zero stored SQL passwords)
+resource sqlServer 'Microsoft.Sql/servers@2023-05-01-preview' = if (useAzureSql) {
+  name: sqlServerName
+  location: location
+  properties: {
+    version: '12.0'
+    publicNetworkAccess: 'Enabled'
+    minimalTlsVersion: '1.2'
+    administrators: {
+      administratorType: 'ActiveDirectory'
+      principalType: 'User'
+      login: authAllowedEmail
+      sid: authAllowedObjectId
+      tenantId: subscription().tenantId
+      azureADOnlyAuthentication: true
+    }
+  }
+}
+
+resource sqlAllowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-05-01-preview' = if (useAzureSql) {
+  parent: sqlServer
+  name: 'AllowAllWindowsAzureIps'
+  properties: {
+    startIpAddress: '0.0.0.0'
+    endIpAddress: '0.0.0.0'
+  }
+}
+
+resource freeSqlDatabase 'Microsoft.Sql/servers/databases@2023-05-01-preview' = if (useAzureSql) {
+  parent: sqlServer
+  name: sqlDatabaseName
+  location: location
+  sku: {
+    name: 'GP_S_Gen5'
+    tier: 'GeneralPurpose'
+    family: 'Gen5'
+    capacity: 1
+  }
+  properties: {
+    maxSizeBytes: 34359738368 // 32 GB Free Limit
+    minCapacity: json('0.5')
+    useFreeLimit: true
+    freeLimitExhaustionBehavior: 'AutoPause' // Hard cap at 100,000 vCore-s/mo -> INR 0 bill guaranteed
+  }
+}
+
+var sqlServerFqdnValue = '${sqlServerName}${environment().suffixes.sqlServerHostname}'
+var azureSqlConnectionString = useAzureSql
+  ? 'Server=tcp:${sqlServerFqdnValue},1433;Initial Catalog=${sqlDatabaseName};Encrypt=True;TrustServerCertificate=False;Connection Timeout=45;Authentication=Active Directory Managed Identity;'
+  : ''
+
 resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: 'atos-backend-free'
   location: location
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     managedEnvironmentId: managedEnv.id
     configuration: {
@@ -75,10 +143,22 @@ resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
         transport: 'http'
       }
       secrets: concat(
+        useAzureSql ? [
+          {
+            name: 'sql-conn'
+            value: azureSqlConnectionString
+          }
+        ] : [],
         usePostgres ? [
           {
             name: 'pg-conn'
             value: postgresConnectionString
+          }
+        ] : [],
+        !empty(credentialEncryptionKey) ? [
+          {
+            name: 'cred-key'
+            value: credentialEncryptionKey
           }
         ] : [],
         !empty(shoonyaTotpSecret) ? [
@@ -98,7 +178,10 @@ resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
             [
               { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
               { name: 'ASPNETCORE_URLS', value: 'http://+:5000' }
+              { name: 'UseAzureSql', value: useAzureSql ? 'true' : 'false' }
               { name: 'UsePostgres', value: usePostgres ? 'true' : 'false' }
+              { name: 'Monitoring__KeepLiveTelemetryInMemory', value: 'true' }
+              { name: 'Monitoring__QuoteDbFlushIntervalMinutes', value: '0' }
               { name: 'Providers__AiService__Enabled', value: 'false' }
               { name: 'Security__AllowedOrigins__0', value: 'https://${frontendSwa.properties.defaultHostname}' }
               { name: 'Auth__Microsoft__Enabled', value: authEnabled && !empty(authClientId) ? 'true' : 'false' }
@@ -108,17 +191,22 @@ resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
               { name: 'Auth__Microsoft__AllowedEmails__0', value: authAllowedEmail }
               { name: 'Auth__Microsoft__AllowedObjectIds__0', value: authAllowedObjectId }
             ],
-            usePostgres ? [
+            useAzureSql ? [
+              { name: 'ConnectionStrings__AzureSql', secretRef: 'sql-conn' }
+            ] : (usePostgres ? [
               { name: 'ConnectionStrings__PostgreSQL', secretRef: 'pg-conn' }
             ] : [
               { name: 'ConnectionStrings__Sqlite', value: 'Data Source=/tmp/atos_trading.db' }
-            ],
+            ]),
+            !empty(credentialEncryptionKey) ? [
+              { name: 'CREDENTIAL_ENCRYPTION_KEY', secretRef: 'cred-key' }
+            ] : [],
             !empty(shoonyaTotpSecret) ? [
               { name: 'SHOONYA_TOTP', secretRef: 'shoonya-totp' }
             ] : []
           )
           resources: {
-            // 0.25 vCPU + 0.5Gi = ~133k vCPU-s & ~266k GiB-s for NSE market hours (~148 hrs/mo) — fits inside Always Free quota!
+            // 0.25 vCPU + 0.5Gi = ~120k vCPU-s & ~241k GiB-s for NSE market hours (~134 hrs/mo) — fits inside Always Free quota!
             cpu: json('0.25')
             memory: '0.5Gi'
           }
@@ -145,3 +233,6 @@ resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
 
 output backendUrl string = 'https://${backendApiApp.properties.configuration.ingress.fqdn}'
 output frontendUrl string = 'https://${frontendSwa.properties.defaultHostname}'
+output backendPrincipalId string = backendApiApp.identity.principalId
+output sqlServerFqdn string = useAzureSql ? sqlServerFqdnValue : ''
+output sqlDatabaseName string = useAzureSql ? sqlDatabaseName : ''

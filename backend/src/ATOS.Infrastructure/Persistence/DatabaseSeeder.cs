@@ -36,7 +36,8 @@ public static class DatabaseSeeder
                     ("GrowwAccessToken", "TEXT NOT NULL DEFAULT ''"),
                     ("GrowwSegment", "TEXT NOT NULL DEFAULT 'CASH'"),
                     ("AutoDailyPaperSchedule", "INTEGER NOT NULL DEFAULT 1"),
-                    ("LastAutoPaperSessionDateIst", "TEXT NULL")
+                    ("LastAutoPaperSessionDateIst", "TEXT NULL"),
+                    ("LastPreMarketPrepDateIst", "TEXT NULL")
                 });
 
                 await EnsureSqliteColumnsAsync(conn, "MarketQuotes", new (string Col, string TypeAndDefault)[]
@@ -164,10 +165,24 @@ public static class DatabaseSeeder
                 ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "GrowwSegment" TEXT NOT NULL DEFAULT 'CASH';
                 ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "AutoDailyPaperSchedule" BOOLEAN NOT NULL DEFAULT TRUE;
                 ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "LastAutoPaperSessionDateIst" TEXT NULL;
+                ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "LastPreMarketPrepDateIst" TEXT NULL;
                 ALTER TABLE "MarketQuotes" ADD COLUMN IF NOT EXISTS "SuggestedEntry" NUMERIC NOT NULL DEFAULT 0;
                 ALTER TABLE "MarketQuotes" ADD COLUMN IF NOT EXISTS "SuggestedStopLoss" NUMERIC NOT NULL DEFAULT 0;
                 ALTER TABLE "MarketQuotes" ADD COLUMN IF NOT EXISTS "SuggestedTarget" NUMERIC NOT NULL DEFAULT 0;
                 ALTER TABLE "MarketQuotes" ADD COLUMN IF NOT EXISTS "SuggestedQuantity" INTEGER NOT NULL DEFAULT 0;
+                """);
+        }
+        else if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                IF COL_LENGTH('SystemSettings', 'LastPreMarketPrepDateIst') IS NULL
+                    ALTER TABLE [SystemSettings] ADD [LastPreMarketPrepDateIst] NVARCHAR(MAX) NULL;
+                IF OBJECT_ID('DataProtectionKeys', 'U') IS NULL
+                    CREATE TABLE [DataProtectionKeys] (
+                        [Id] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        [FriendlyName] NVARCHAR(MAX) NULL,
+                        [Xml] NVARCHAR(MAX) NULL
+                    );
                 """);
         }
     }

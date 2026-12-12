@@ -14,8 +14,9 @@ using Microsoft.Extensions.Options;
 namespace ATOS.Infrastructure.BackgroundServices;
 
 /// <summary>
-/// Supervises all 14 continuous market-hours background services independently.
-/// Combines event-driven WebSocket / EventBus streaming with configurable hybrid polling intervals.
+/// Supervises all 15 continuous market-hours background services independently.
+/// Combines event-driven WebSocket / EventBus streaming with configurable hybrid polling intervals
+/// and keeps high-frequency telemetry in memory to minimize serverless DB wakeups.
 /// </summary>
 public sealed class SupervisedServicesHost : BackgroundService
 {
@@ -23,6 +24,7 @@ public sealed class SupervisedServicesHost : BackgroundService
     private readonly MonitoringOptions _monitoringOpts;
     private readonly MarketIntelligenceOptions _intelOpts;
     private readonly TradingDefaultsOptions _defaults;
+    private readonly ILiveRuntimeCache _runtimeCache;
     private readonly ILogger<SupervisedServicesHost> _logger;
 
     public static readonly string[] ServiceNames =
@@ -49,12 +51,14 @@ public sealed class SupervisedServicesHost : BackgroundService
         IOptions<MonitoringOptions> monitoringOpts,
         IOptions<MarketIntelligenceOptions> intelOpts,
         IOptions<TradingDefaultsOptions> defaults,
+        ILiveRuntimeCache runtimeCache,
         ILogger<SupervisedServicesHost> logger)
     {
         _scopeFactory = scopeFactory;
         _monitoringOpts = monitoringOpts.Value;
         _intelOpts = intelOpts.Value;
         _defaults = defaults.Value;
+        _runtimeCache = runtimeCache;
         _logger = logger;
     }
 
@@ -103,7 +107,13 @@ public sealed class SupervisedServicesHost : BackgroundService
                 }
             }
 
-            // Hybrid Monitoring Strategy: real-time/fast intervals for prices & risk; configured intervals for news/announcements/discovery
+            // Hybrid Monitoring Strategy: hibernate cleanly outside market hours to save CPU/DB/API cost
+            if (!IsActiveMarketWindow())
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(30, _monitoringOpts.OffHoursPollIntervalSeconds)), stoppingToken);
+                continue;
+            }
+
             var delay = serviceName switch
             {
                 "Market Data Service" or "Position Monitor" or "Risk Manager" or "Event Bus" => baseInterval,
@@ -116,27 +126,41 @@ public sealed class SupervisedServicesHost : BackgroundService
         }
     }
 
+    private bool IsActiveMarketWindow()
+    {
+        var istNow = DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes);
+        if (istNow.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+            return false;
+
+        var preStart = TimeSpan.TryParse(_monitoringOpts.PreMarketPrepStartIst, out var ps) ? ps : new TimeSpan(9, 0, 0);
+        var postClose = TimeSpan.TryParse(_monitoringOpts.PostCloseStandbyIst, out var pc) ? pc : new TimeSpan(15, 20, 0);
+        return istNow.TimeOfDay >= preStart && istNow.TimeOfDay <= postClose;
+    }
+
     private async Task ExecuteServiceCycleAsync(string serviceName, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<IAtosDbContext>();
         var collector = scope.ServiceProvider.GetRequiredService<IMarketDataCollector>();
-        var riskEngine = scope.ServiceProvider.GetRequiredService<IRiskManagementEngine>();
-        var portfolioEngine = scope.ServiceProvider.GetRequiredService<IPortfolioEngine>();
-        var intelligence = scope.ServiceProvider.GetRequiredService<IMarketIntelligenceEngine>();
-        var bus = scope.ServiceProvider.GetRequiredService<IMarketEventBus>();
-        var events = scope.ServiceProvider.GetRequiredService<IEventStreamPublisher>();
-        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
         var dailySchedule = scope.ServiceProvider.GetRequiredService<ATOS.Infrastructure.Services.DailyPaperScheduleService>();
+
+        // Outside market hours (overnight/weekends), avoid hitting external Yahoo/NSE APIs or waking DB unnecessarily
+        if (!IsActiveMarketWindow())
+        {
+            if (serviceName == "Autonomous Execution Service")
+            {
+                await dailySchedule.EvaluateAndApplyAsync(DateTime.UtcNow, ct);
+            }
+            return;
+        }
 
         switch (serviceName)
         {
             case "Market Data Service":
-                await collector.RefreshQuotesAsync(ct);
+                await collector.RefreshQuotesAsync(persistToDb: !_monitoringOpts.KeepLiveTelemetryInMemory, ct);
                 break;
 
             case "Event Bus":
-                _ = bus.PublishedEventsCount;
+                _ = scope.ServiceProvider.GetRequiredService<IMarketEventBus>().PublishedEventsCount;
                 break;
 
             case "News Service":
@@ -144,45 +168,67 @@ public sealed class SupervisedServicesHost : BackgroundService
                 break;
 
             case "Market Scanner":
-                await intelligence.GetSnapshotAsync(ct);
+                if (!_monitoringOpts.KeepLiveTelemetryInMemory || _runtimeCache.GetQuoteCount() == 0)
+                {
+                    await scope.ServiceProvider.GetRequiredService<IMarketIntelligenceEngine>().GetSnapshotAsync(ct);
+                }
                 break;
 
             case "Pattern Discovery Service":
-                await intelligence.RunPatternDiscoveryAsync(ct);
+                if (_runtimeCache.HasPendingPatternDiscovery)
+                {
+                    await scope.ServiceProvider.GetRequiredService<IMarketIntelligenceEngine>().RunPatternDiscoveryAsync(ct);
+                }
                 break;
 
             case "Risk Manager":
-                await riskEngine.CanTradeAsync(ct);
+                if (!_monitoringOpts.KeepLiveTelemetryInMemory)
+                {
+                    await scope.ServiceProvider.GetRequiredService<IRiskManagementEngine>().CanTradeAsync(ct);
+                }
                 break;
 
             case "Position Monitor":
-                await MonitorOpenPositionsAsync(db, events, mediator, ct);
+                await MonitorOpenPositionsAsync(scope.ServiceProvider, ct);
                 break;
 
             case "Autonomous Execution Service":
                 await dailySchedule.EvaluateAndApplyAsync(DateTime.UtcNow, ct);
-                await RunAutonomousTradingCycleAsync(db, riskEngine, collector, events, mediator, ct);
+                await RunAutonomousTradingCycleAsync(scope.ServiceProvider, collector, ct);
                 break;
 
             case "Portfolio Manager":
-                await portfolioEngine.EvaluateRotationsAsync(ct);
-                await CheckMarketCloseAsync(db, portfolioEngine, ct);
+                if (_runtimeCache.TryGetHasOpenPositions() != false)
+                {
+                    await scope.ServiceProvider.GetRequiredService<IPortfolioEngine>().EvaluateRotationsAsync(ct);
+                }
+                await CheckMarketCloseAsync(scope.ServiceProvider, ct);
                 break;
 
             default:
-                await db.MarketQuotes.CountAsync(ct);
+                _ = _runtimeCache.GetQuoteCount();
                 break;
         }
     }
 
-    private async Task MonitorOpenPositionsAsync(IAtosDbContext db, IEventStreamPublisher events, IMediator mediator, CancellationToken ct)
+    private async Task MonitorOpenPositionsAsync(IServiceProvider sp, CancellationToken ct)
     {
+        if (_monitoringOpts.KeepLiveTelemetryInMemory && _runtimeCache.TryGetHasOpenPositions() == false)
+            return;
+
+        var db = sp.GetRequiredService<IAtosDbContext>();
         var openPositions = await db.Positions.Where(p => p.IsOpen).ToListAsync(ct);
+        _runtimeCache.SetHasOpenPositions(openPositions.Count > 0);
         if (openPositions.Count == 0) return;
 
-        var quotes = await db.MarketQuotes.ToListAsync(ct);
+        var events = sp.GetRequiredService<IEventStreamPublisher>();
+        var mediator = sp.GetRequiredService<IMediator>();
+        var quotes = _runtimeCache.GetQuotesSnapshot();
+        if (quotes.Count == 0) quotes = await db.MarketQuotes.AsNoTracking().ToListAsync(ct);
+
         var trailDistFactor = 1m - (_defaults.TrailingStopDistancePercent / 100m);
         var activationFactor = 1m + (_defaults.TrailingStopActivationGainPercent / 100m);
+        var dbMutationRequired = !_monitoringOpts.KeepLiveTelemetryInMemory;
 
         foreach (var pos in openPositions)
         {
@@ -200,37 +246,57 @@ public sealed class SupervisedServicesHost : BackgroundService
                 if (candidateTrail > pos.TrailingStop && q.Ltp > pos.AverageEntryPrice * activationFactor)
                 {
                     pos.TrailingStop = candidateTrail;
+                    dbMutationRequired = true;
                     await events.PublishAsync(EventCategory.Position, EventSeverity.Info, "PositionMonitor",
                         $"Trailing Stop Updated: {pos.Symbol}",
                         $"Trailing SL raised to INR {pos.TrailingStop:N2} (LTP: INR {q.Ltp:N2}).", pos.Symbol, ct: ct);
                 }
 
                 if (q.Ltp >= pos.TargetPrice)
+                {
+                    dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Target Hit"), ct);
+                }
                 else if (q.Ltp <= pos.TrailingStop || q.Ltp <= pos.StopLoss)
+                {
+                    dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Stop Loss / Trailing Stop Hit"), ct);
+                }
             }
             else
             {
                 if (q.Ltp <= pos.TargetPrice)
+                {
+                    dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Target Hit"), ct);
+                }
                 else if (q.Ltp >= pos.TrailingStop || q.Ltp >= pos.StopLoss)
+                {
+                    dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Stop Loss / Trailing Stop Hit"), ct);
+                }
             }
         }
 
-        await db.SaveChangesAsync(ct);
+        if (dbMutationRequired)
+        {
+            await db.SaveChangesAsync(ct);
+        }
     }
 
     private async Task RunAutonomousTradingCycleAsync(
-        IAtosDbContext db,
-        IRiskManagementEngine riskEngine,
+        IServiceProvider sp,
         IMarketDataCollector collector,
-        IEventStreamPublisher events,
-        IMediator mediator,
         CancellationToken ct)
     {
-        var settings = await db.SystemSettings.FirstOrDefaultAsync(ct);
+        var settings = _runtimeCache.TryGetSettings();
+        var db = sp.GetRequiredService<IAtosDbContext>();
+        if (settings == null)
+        {
+            settings = await db.SystemSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+            if (settings != null) _runtimeCache.SetSettings(settings);
+        }
+
         if (settings == null || !settings.AutoTradingEnabled || settings.KillSwitchActive)
             return;
 
@@ -248,14 +314,20 @@ public sealed class SupervisedServicesHost : BackgroundService
         if (timeOfDay < startIst)
             return;
 
-        // Auto square-off intraday positions before trading end window
+        var mediator = sp.GetRequiredService<IMediator>();
         var bufferMins = Math.Max(1, _monitoringOpts.SquareOffBufferMinutesBeforeEnd);
         if (_monitoringOpts.AutoSquareOffIntradayBeforeClose && timeOfDay >= endIst.Subtract(TimeSpan.FromMinutes(bufferMins)))
         {
+            if (_monitoringOpts.KeepLiveTelemetryInMemory && _runtimeCache.TryGetHasOpenPositions() == false)
+                return;
+
             var openPositions = await db.Positions.Where(p => p.IsOpen).ToListAsync(ct);
+            _runtimeCache.SetHasOpenPositions(openPositions.Count > 0);
             if (openPositions.Count > 0)
             {
-                var quotes = await db.MarketQuotes.ToListAsync(ct);
+                var quotes = _runtimeCache.GetQuotesSnapshot();
+                if (quotes.Count == 0) quotes = await db.MarketQuotes.AsNoTracking().ToListAsync(ct);
+
                 foreach (var pos in openPositions)
                 {
                     var exitLtp = quotes.FirstOrDefault(q => q.Symbol == pos.Symbol)?.Ltp ?? pos.CurrentPrice;
@@ -268,15 +340,21 @@ public sealed class SupervisedServicesHost : BackgroundService
         if (timeOfDay > endIst)
             return;
 
+        var riskEngine = sp.GetRequiredService<IRiskManagementEngine>();
         var (canTrade, _, _) = await riskEngine.CanTradeAsync(ct);
-        var openList = await db.Positions.Where(p => p.IsOpen).ToListAsync(ct);
+        var openList = _monitoringOpts.KeepLiveTelemetryInMemory && _runtimeCache.TryGetHasOpenPositions() == false
+            ? new List<Position>()
+            : await db.Positions.Where(p => p.IsOpen).ToListAsync(ct);
+
+        _runtimeCache.SetHasOpenPositions(openList.Count > 0);
         var openSymbols = openList.Select(p => p.Symbol).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (!canTrade && openList.Count == 0)
             return;
 
-        await collector.RefreshQuotesAsync(ct);
-        var allQuotes = await db.MarketQuotes.ToListAsync(ct);
+        await collector.RefreshQuotesAsync(persistToDb: !_monitoringOpts.KeepLiveTelemetryInMemory, ct);
+        var allQuotes = _runtimeCache.GetQuotesSnapshot();
+        if (allQuotes.Count == 0) allQuotes = await db.MarketQuotes.AsNoTracking().ToListAsync(ct);
 
         var tracked = (string.IsNullOrWhiteSpace(settings.TrackedSymbolsCsv)
                 ? _defaults.TrackedSymbolsCsv
@@ -286,7 +364,6 @@ public sealed class SupervisedServicesHost : BackgroundService
             .Distinct()
             .ToList();
 
-        // Always evaluate open-position symbols first (for AI Reversal auto-sell), then top candidate symbols for auto-buy/sell entries
         var orderedSymbols = openSymbols
             .Concat(tracked.Where(s => !openSymbols.Contains(s))
                 .OrderByDescending(s =>
@@ -297,29 +374,29 @@ public sealed class SupervisedServicesHost : BackgroundService
             .Distinct()
             .ToList();
 
+        var openCount = openList.Count;
         foreach (var sym in orderedSymbols)
         {
             if (ct.IsCancellationRequested) break;
 
             var isHeld = openSymbols.Contains(sym);
-            var currentOpenCount = await db.Positions.CountAsync(p => p.IsOpen, ct);
-            if (!isHeld && (!canTrade || currentOpenCount >= settings.MaxSimultaneousTrades))
+            if (!isHeld && (!canTrade || openCount >= settings.MaxSimultaneousTrades))
                 continue;
 
             try
             {
                 await mediator.Send(new RunSymbolAnalysisCommand(sym, ExecuteIfApproved: true), ct);
+                openCount = await db.Positions.CountAsync(p => p.IsOpen, ct);
+                _runtimeCache.SetHasOpenPositions(openCount > 0);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Autonomous cycle failed for {Symbol}", sym);
             }
         }
-
-        _ = events;
     }
 
-    private async Task CheckMarketCloseAsync(IAtosDbContext db, IPortfolioEngine portfolioEngine, CancellationToken ct)
+    private async Task CheckMarketCloseAsync(IServiceProvider sp, CancellationToken ct)
     {
         if (!_monitoringOpts.AutoRunMarketCloseProcessing) return;
         var istNow = DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes);
@@ -327,15 +404,26 @@ public sealed class SupervisedServicesHost : BackgroundService
         if (istNow.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday || istNow.TimeOfDay < closeTime) return;
 
         var todayStr = istNow.ToString("yyyy-MM-dd");
+        if (string.Equals(_runtimeCache.LastMarketCloseDateIst, todayStr, StringComparison.Ordinal))
+            return;
+
+        var db = sp.GetRequiredService<IAtosDbContext>();
         var alreadyGenerated = await db.MarketCloseReports.AnyAsync(r => r.TradingDate == todayStr, ct);
         if (!alreadyGenerated)
         {
-            await portfolioEngine.RunMarketCloseProcessingAsync(ct);
+            await sp.GetRequiredService<IPortfolioEngine>().RunMarketCloseProcessingAsync(ct, todayStr);
         }
+        _runtimeCache.LastMarketCloseDateIst = todayStr;
     }
 
     private async Task UpdateHealthAsync(string serviceName, string status, double durationMs, int restarts, string? error, CancellationToken ct)
     {
+        _runtimeCache.UpsertServiceHealth(serviceName, status, durationMs, restarts, error);
+        if (_monitoringOpts.KeepLiveTelemetryInMemory)
+        {
+            return;
+        }
+
         try
         {
             using var scope = _scopeFactory.CreateScope();

@@ -56,4 +56,9 @@ public sealed class MonitoringOptions
     public bool AutoExitOnAiReversal { get; set; } = true;
     public bool AutoSquareOffIntradayBeforeClose { get; set; } = true;
     public int SquareOffBufferMinutesBeforeEnd { get; set; } = 5;
+    public string PreMarketPrepStartIst { get; set; } = "09:00";
+    public string PostCloseStandbyIst { get; set; } = "15:20";
+    public int OffHoursPollIntervalSeconds { get; set; } = 300;
+    public bool KeepLiveTelemetryInMemory { get; set; } = false;
+    public int QuoteDbFlushIntervalMinutes { get; set; } = 0;
 }

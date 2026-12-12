@@ -157,6 +157,7 @@ public interface IAiServiceClient
 public interface IMarketDataCollector
 {
     Task<IReadOnlyList<MarketQuoteSnapshot>> RefreshQuotesAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<MarketQuoteSnapshot>> RefreshQuotesAsync(bool persistToDb, CancellationToken ct = default) => RefreshQuotesAsync(ct);
     Task<IReadOnlyList<MarketCandle>> GetOrFetchHistoricalCandlesAsync(string symbol, string timeframe = "5m", int count = 120, CancellationToken ct = default);
     Task<IReadOnlyList<NewsArticle>> RefreshNewsAsync(CancellationToken ct = default);
 }
