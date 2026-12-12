@@ -79,9 +79,16 @@ public sealed class SupervisedServicesHost : BackgroundService
             var sw = Stopwatch.StartNew();
             try
             {
+                var activeWindow = IsActiveMarketWindow();
                 await ExecuteServiceCycleAsync(serviceName, stoppingToken);
                 sw.Stop();
-                await UpdateHealthAsync(serviceName, "Running", sw.Elapsed.TotalMilliseconds, restarts, null, stoppingToken);
+                await UpdateHealthAsync(
+                    serviceName,
+                    activeWindow ? "Running" : "Hibernating (Market Closed)",
+                    sw.Elapsed.TotalMilliseconds,
+                    restarts,
+                    null,
+                    stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
