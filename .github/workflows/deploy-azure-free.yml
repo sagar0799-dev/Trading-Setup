@@ -6,6 +6,7 @@ on:
     branches: [main, master]
 
 permissions:
+  id-token: write
   contents: read
   packages: write
 
@@ -42,22 +43,31 @@ jobs:
           push: true
           tags: ${{ steps.img.outputs.name }}
 
-      - name: Log in to Azure
+      - name: Log in to Azure (OIDC Federated Identity — no secret required)
         uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          client-id: 5f0d93a6-7349-43f3-a20b-f178d5968d01
+          tenant-id: 8e4f6933-48a1-420c-8da8-582b76a258fc
+          subscription-id: 1fb94ec8-0cc9-4349-bca8-f06f24e915df
 
       - name: Deploy Scale-to-Zero Container App & Free Static Web App
         id: bicep
-        uses: azure/arm-deploy@v2
-        with:
-          resourceGroupName: ${{ env.AZURE_RESOURCE_GROUP }}
-          template: ./deploy/azure/free-tier-container-apps.bicep
-          parameters: >-
-            backendImage=${{ steps.img.outputs.name }}
-            swaLocation=${{ env.SWA_LOCATION }}
-            postgresConnectionString=${{ secrets.NEON_POSTGRES_CONNECTION_STRING }}
-            shoonyaTotpSecret=${{ secrets.SHOONYA_TOTP_SECRET }}
+        env:
+          BACKEND_IMAGE: ${{ steps.img.outputs.name }}
+          PG_CONN: ${{ secrets.NEON_POSTGRES_CONNECTION_STRING }}
+          TOTP_SEC: ${{ secrets.SHOONYA_TOTP_SECRET }}
+        run: |
+          BACKEND_URL=$(az deployment group create \
+            --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
+            --template-file "./deploy/azure/free-tier-container-apps.bicep" \
+            --parameters \
+              backendImage="$BACKEND_IMAGE" \
+              swaLocation="${{ env.SWA_LOCATION }}" \
+              postgresConnectionString="$PG_CONN" \
+              shoonyaTotpSecret="$TOTP_SEC" \
+            --query "properties.outputs.backendUrl.value" \
+            -o tsv)
+          echo "backendUrl=$BACKEND_URL" >> "$GITHUB_OUTPUT"
 
       - name: Build Frontend with live Backend URL
         working-directory: frontend
