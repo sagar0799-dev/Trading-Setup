@@ -71,6 +71,7 @@ public sealed class GrowwBrokerClient
     private readonly GrowwProviderOptions _options;
     private readonly TradingDefaultsOptions _defaults;
     private readonly ILogger<GrowwBrokerClient> _logger;
+    private readonly ISecretProtector? _protector;
 
     public GrowwBrokerClient(
         IResilientHttpExecutor http,
@@ -79,7 +80,8 @@ public sealed class GrowwBrokerClient
         GrowwSessionStore session,
         IOptions<ProvidersOptions> providers,
         IOptions<TradingDefaultsOptions> defaults,
-        ILogger<GrowwBrokerClient> logger)
+        ILogger<GrowwBrokerClient> logger,
+        ISecretProtector? protector = null)
     {
         _http = http;
         _db = db;
@@ -88,6 +90,7 @@ public sealed class GrowwBrokerClient
         _options = providers.Value.Groww;
         _defaults = defaults.Value;
         _logger = logger;
+        _protector = protector;
     }
 
     public bool IsConnected => _session.IsConnected;
@@ -98,10 +101,14 @@ public sealed class GrowwBrokerClient
     {
         var corrId = Guid.NewGuid().ToString("N")[..12];
         var settings = await _db.SystemSettings.FirstOrDefaultAsync(ct);
+        var storedToken = _protector != null
+            ? _protector.Unprotect(settings?.GrowwAccessToken)
+            : (settings?.GrowwAccessToken ?? string.Empty);
+
         var token = !string.IsNullOrWhiteSpace(tokenOverride) && !tokenOverride.StartsWith("****")
             ? tokenOverride.Trim()
-            : !string.IsNullOrWhiteSpace(settings?.GrowwAccessToken)
-                ? settings.GrowwAccessToken.Trim()
+            : !string.IsNullOrWhiteSpace(storedToken)
+                ? storedToken.Trim()
                 : _options.ApiKey.Trim();
 
         var segment = !string.IsNullOrWhiteSpace(segmentOverride)
@@ -136,7 +143,7 @@ public sealed class GrowwBrokerClient
         _session.SetSession(token, "Live", segment);
         if (settings != null)
         {
-            settings.GrowwAccessToken = token;
+            settings.GrowwAccessToken = _protector != null ? _protector.Protect(token) : token;
             settings.GrowwSegment = segment;
             settings.ActiveBroker = "Groww";
             settings.UpdatedAtUtc = DateTime.UtcNow;

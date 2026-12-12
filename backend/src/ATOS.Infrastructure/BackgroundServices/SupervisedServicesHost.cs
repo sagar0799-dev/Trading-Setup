@@ -127,6 +127,7 @@ public sealed class SupervisedServicesHost : BackgroundService
         var bus = scope.ServiceProvider.GetRequiredService<IMarketEventBus>();
         var events = scope.ServiceProvider.GetRequiredService<IEventStreamPublisher>();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var dailySchedule = scope.ServiceProvider.GetRequiredService<ATOS.Infrastructure.Services.DailyPaperScheduleService>();
 
         switch (serviceName)
         {
@@ -159,6 +160,7 @@ public sealed class SupervisedServicesHost : BackgroundService
                 break;
 
             case "Autonomous Execution Service":
+                await dailySchedule.EvaluateAndApplyAsync(DateTime.UtcNow, ct);
                 await RunAutonomousTradingCycleAsync(db, riskEngine, collector, events, mediator, ct);
                 break;
 
@@ -239,8 +241,8 @@ public sealed class SupervisedServicesHost : BackgroundService
         if (istNow.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
             return;
 
-        var startIst = TimeSpan.TryParse(settings.TradingStartIst, out var st) ? st : new TimeSpan(9, 15, 0);
-        var endIst = TimeSpan.TryParse(settings.TradingEndIst, out var et) ? et : new TimeSpan(15, 15, 0);
+        var startIst = TimeSpan.TryParse(settings.TradingStartIst, out var st) ? st : new TimeSpan(10, 0, 0);
+        var endIst = TimeSpan.TryParse(settings.TradingEndIst, out var et) ? et : new TimeSpan(15, 0, 0);
         var timeOfDay = istNow.TimeOfDay;
 
         if (timeOfDay < startIst)

@@ -15,17 +15,20 @@ public class IntelligenceController : ControllerBase
     private readonly IMediator _mediator;
     private readonly IAiServiceClient _aiClient;
     private readonly IMarketDataCollector _collector;
+    private readonly ISecretProtector _protector;
 
     public IntelligenceController(
         IAtosDbContext db,
         IMediator mediator,
         IAiServiceClient aiClient,
-        IMarketDataCollector collector)
+        IMarketDataCollector collector,
+        ISecretProtector protector)
     {
         _db = db;
         _mediator = mediator;
         _aiClient = aiClient;
         _collector = collector;
+        _protector = protector;
     }
 
     [HttpGet("learning")]
@@ -93,7 +96,7 @@ public class IntelligenceController : ControllerBase
         return Ok(SanitizeSettings(updated));
     }
 
-    private static SystemSettings SanitizeSettings(SystemSettings s) => new()
+    private SystemSettings SanitizeSettings(SystemSettings s) => new()
     {
         Id = s.Id,
         TotalCapital = s.TotalCapital,
@@ -109,6 +112,8 @@ public class IntelligenceController : ControllerBase
         PaperTradingStarted = s.PaperTradingStarted,
         PaperTradingStartedAtUtc = s.PaperTradingStartedAtUtc,
         AutoTradingEnabled = s.AutoTradingEnabled,
+        AutoDailyPaperSchedule = s.AutoDailyPaperSchedule,
+        LastAutoPaperSessionDateIst = s.LastAutoPaperSessionDateIst,
         TradingStartIst = s.TradingStartIst,
         TradingEndIst = s.TradingEndIst,
         ActiveStrategy = s.ActiveStrategy,
@@ -116,22 +121,16 @@ public class IntelligenceController : ControllerBase
         LlmModel = s.LlmModel,
         ActiveBroker = s.ActiveBroker,
         GrowwSegment = s.GrowwSegment,
-        GrowwAccessToken = MaskSecret(s.GrowwAccessToken),
+        GrowwAccessToken = _protector.Mask(s.GrowwAccessToken),
         ShoonyaUserId = s.ShoonyaUserId,
-        ShoonyaPassword = MaskSecret(s.ShoonyaPassword),
+        ShoonyaPassword = _protector.Mask(s.ShoonyaPassword),
         ShoonyaVendorCode = s.ShoonyaVendorCode,
-        ShoonyaApiKey = MaskSecret(s.ShoonyaApiKey),
-        ShoonyaTotpSecret = MaskSecret(s.ShoonyaTotpSecret),
-        NewsApiKey = MaskSecret(s.NewsApiKey),
-        GNewsApiKey = MaskSecret(s.GNewsApiKey),
+        ShoonyaApiKey = _protector.Mask(s.ShoonyaApiKey),
+        ShoonyaTotpSecret = _protector.Mask(s.ShoonyaTotpSecret),
+        NewsApiKey = _protector.Mask(s.NewsApiKey),
+        GNewsApiKey = _protector.Mask(s.GNewsApiKey),
         NotificationWebhookUrl = s.NotificationWebhookUrl,
         TrackedSymbolsCsv = s.TrackedSymbolsCsv,
         UpdatedAtUtc = s.UpdatedAtUtc
     };
-
-    private static string MaskSecret(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
-        return value.Length <= 4 ? "****" : $"****{value[^4..]}";
-    }
 }

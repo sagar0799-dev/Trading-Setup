@@ -106,5 +106,5 @@ public interface IPortfolioEngine
     Task<PaperTradingSummaryDto> StartPaperTradingAsync(CancellationToken ct = default);
     Task<PaperTradingSummaryDto> StopPaperTradingAsync(CancellationToken ct = default);
     Task<IReadOnlyList<LivePositionCardDto>> GetLivePositionCardsAsync(CancellationToken ct = default);
-    Task<MarketCloseReport> RunMarketCloseProcessingAsync(CancellationToken ct = default);
+    Task<MarketCloseReport> RunMarketCloseProcessingAsync(CancellationToken ct = default, string? tradingDateIst = null);
 }

@@ -412,6 +412,15 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
                   />
                   Autonomous Execution Enabled
                 </label>
+                <label className="col-span-2 flex items-center gap-2 pt-2 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={form.autoDailyPaperSchedule ?? true}
+                    onChange={(e) => setForm({ ...form, autoDailyPaperSchedule: e.target.checked })}
+                    className="accent-sky-400"
+                  />
+                  Auto-Start Daily Paper Trading &amp; AI Learning ({form.tradingStartIst || '10:00'}–{form.tradingEndIst || '15:00'} IST Mon–Fri once Broker Creds Saved)
+                </label>
               </div>
             </div>
 

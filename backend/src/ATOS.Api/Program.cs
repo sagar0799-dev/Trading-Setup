@@ -1,8 +1,12 @@
+using System.Security.Claims;
 using ATOS.Application;
 using ATOS.Application.Configuration;
 using ATOS.Infrastructure;
 using ATOS.Infrastructure.Persistence;
 using ATOS.Infrastructure.SignalR;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -55,6 +59,80 @@ builder.Services.AddSignalR()
     });
 
 var securityOpts = builder.Configuration.GetSection(SecurityOptions.SectionName).Get<SecurityOptions>() ?? new SecurityOptions();
+var microsoftAuth = builder.Configuration.GetSection(MicrosoftAuthOptions.SectionName).Get<MicrosoftAuthOptions>() ?? new MicrosoftAuthOptions();
+builder.Services.Configure<MicrosoftAuthOptions>(builder.Configuration.GetSection(MicrosoftAuthOptions.SectionName));
+var authEnforced = microsoftAuth.Enabled
+    && !string.IsNullOrWhiteSpace(microsoftAuth.TenantId)
+    && !string.IsNullOrWhiteSpace(microsoftAuth.ClientId);
+
+if (authEnforced)
+{
+    var authority = $"{microsoftAuth.Instance.TrimEnd('/')}/{microsoftAuth.TenantId.Trim()}/v2.0";
+    var validAudiences = new[]
+    {
+        microsoftAuth.ClientId.Trim(),
+        $"api://{microsoftAuth.ClientId.Trim()}"
+    };
+
+    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
+        {
+            options.Authority = authority;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuers = new[]
+                {
+                    authority,
+                    $"https://sts.windows.net/{microsoftAuth.TenantId.Trim()}/"
+                },
+                ValidateAudience = true,
+                ValidAudiences = validAudiences
+            };
+            options.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = context =>
+                {
+                    var accessToken = context.Request.Query["access_token"];
+                    var path = context.HttpContext.Request.Path;
+                    if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+                    {
+                        context.Token = accessToken;
+                    }
+                    return Task.CompletedTask;
+                },
+                OnTokenValidated = context =>
+                {
+                    if (microsoftAuth.AllowedObjectIds.Length > 0 || microsoftAuth.AllowedEmails.Length > 0)
+                    {
+                        var principal = context.Principal;
+                        var oid = principal?.FindFirstValue("oid")
+                            ?? principal?.FindFirstValue("http://schemas.microsoft.com/identity/claims/objectidentifier")
+                            ?? string.Empty;
+                        var emails = new[]
+                        {
+                            principal?.FindFirstValue("preferred_username"),
+                            principal?.FindFirstValue(ClaimTypes.Email),
+                            principal?.FindFirstValue("email"),
+                            principal?.FindFirstValue(ClaimTypes.Upn)
+                        }.Where(v => !string.IsNullOrWhiteSpace(v)).Cast<string>().ToArray();
+
+                        var oidMatch = !string.IsNullOrEmpty(oid)
+                            && microsoftAuth.AllowedObjectIds.Contains(oid, StringComparer.OrdinalIgnoreCase);
+                        var emailMatch = emails.Any(e =>
+                            microsoftAuth.AllowedEmails.Contains(e, StringComparer.OrdinalIgnoreCase));
+
+                        if (!oidMatch && !emailMatch)
+                        {
+                            context.Fail("Microsoft account is not authorized to access this ATOS trading terminal.");
+                        }
+                    }
+                    return Task.CompletedTask;
+                }
+            };
+        });
+    builder.Services.AddAuthorization();
+}
 builder.Services.AddCors(opts =>
 {
     opts.AddPolicy("FrontendPolicy", policy =>
@@ -105,6 +183,29 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AtosDbContext>();
     await db.Database.EnsureCreatedAsync();
     await DatabaseSeeder.SeedAsync(db);
+
+    var protector = scope.ServiceProvider.GetRequiredService<ATOS.Application.Interfaces.ISecretProtector>();
+    var existingSettings = await db.SystemSettings.FirstOrDefaultAsync();
+    if (existingSettings != null)
+    {
+        var changed = false;
+        string ProtectIfPlain(string val)
+        {
+            if (!string.IsNullOrWhiteSpace(val) && !val.StartsWith("ENC:v1:", StringComparison.Ordinal))
+            {
+                changed = true;
+                return protector.Protect(val);
+            }
+            return val;
+        }
+        existingSettings.ShoonyaPassword = ProtectIfPlain(existingSettings.ShoonyaPassword);
+        existingSettings.ShoonyaApiKey = ProtectIfPlain(existingSettings.ShoonyaApiKey);
+        existingSettings.ShoonyaTotpSecret = ProtectIfPlain(existingSettings.ShoonyaTotpSecret);
+        existingSettings.GrowwAccessToken = ProtectIfPlain(existingSettings.GrowwAccessToken);
+        existingSettings.NewsApiKey = ProtectIfPlain(existingSettings.NewsApiKey);
+        existingSettings.GNewsApiKey = ProtectIfPlain(existingSettings.GNewsApiKey);
+        if (changed) await db.SaveChangesAsync();
+    }
 }
 
 if (securityOpts.EnableSwagger)
@@ -124,9 +225,21 @@ app.Use(async (ctx, next) =>
 app.UseCors("FrontendPolicy");
 app.UseSerilogRequestLogging();
 
-app.MapControllers();
-app.MapHub<TradingHub>("/hubs/events");
-app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "ATOS.Api", utc = DateTime.UtcNow }));
+if (authEnforced)
+{
+    app.UseAuthentication();
+    app.UseAuthorization();
+}
+
+var controllers = app.MapControllers();
+var hub = app.MapHub<TradingHub>("/hubs/events");
+if (authEnforced)
+{
+    controllers.RequireAuthorization();
+    hub.RequireAuthorization();
+}
+
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "ATOS.Api", utc = DateTime.UtcNow })).AllowAnonymous();
 
 app.Run();
 

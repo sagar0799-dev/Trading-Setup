@@ -34,7 +34,9 @@ public static class DatabaseSeeder
                     ("ShoonyaTotpSecret", "TEXT NOT NULL DEFAULT ''"),
                     ("ActiveBroker", "TEXT NOT NULL DEFAULT 'Shoonya'"),
                     ("GrowwAccessToken", "TEXT NOT NULL DEFAULT ''"),
-                    ("GrowwSegment", "TEXT NOT NULL DEFAULT 'CASH'")
+                    ("GrowwSegment", "TEXT NOT NULL DEFAULT 'CASH'"),
+                    ("AutoDailyPaperSchedule", "INTEGER NOT NULL DEFAULT 1"),
+                    ("LastAutoPaperSessionDateIst", "TEXT NULL")
                 });
 
                 await EnsureSqliteColumnsAsync(conn, "MarketQuotes", new (string Col, string TypeAndDefault)[]
@@ -160,6 +162,8 @@ public static class DatabaseSeeder
                 ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "ActiveBroker" TEXT NOT NULL DEFAULT 'Shoonya';
                 ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "GrowwAccessToken" TEXT NOT NULL DEFAULT '';
                 ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "GrowwSegment" TEXT NOT NULL DEFAULT 'CASH';
+                ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "AutoDailyPaperSchedule" BOOLEAN NOT NULL DEFAULT TRUE;
+                ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "LastAutoPaperSessionDateIst" TEXT NULL;
                 ALTER TABLE "MarketQuotes" ADD COLUMN IF NOT EXISTS "SuggestedEntry" NUMERIC NOT NULL DEFAULT 0;
                 ALTER TABLE "MarketQuotes" ADD COLUMN IF NOT EXISTS "SuggestedStopLoss" NUMERIC NOT NULL DEFAULT 0;
                 ALTER TABLE "MarketQuotes" ADD COLUMN IF NOT EXISTS "SuggestedTarget" NUMERIC NOT NULL DEFAULT 0;

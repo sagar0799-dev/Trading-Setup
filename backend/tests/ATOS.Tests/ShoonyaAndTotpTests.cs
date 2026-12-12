@@ -11,6 +11,7 @@ using ATOS.Infrastructure.EventBus;
 using ATOS.Infrastructure.Persistence;
 using ATOS.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -129,5 +130,12 @@ public class ShoonyaAndTotpTests
         var settings = await client.GetFromJsonAsync<JsonElement>("/api/settings");
         Assert.Equal("****ss99", settings.GetProperty("shoonyaPassword").GetString());
         Assert.Equal("****QOJQ", settings.GetProperty("shoonyaTotpSecret").GetString());
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AtosDbContext>();
+        var stored = await db.SystemSettings.FirstAsync();
+        Assert.StartsWith("ENC:v1:", stored.ShoonyaPassword);
+        Assert.StartsWith("ENC:v1:", stored.ShoonyaApiKey);
+        Assert.StartsWith("ENC:v1:", stored.ShoonyaTotpSecret);
     }
 }

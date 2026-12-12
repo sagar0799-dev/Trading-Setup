@@ -18,6 +18,7 @@ public class TradingApiWebFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Auth:Microsoft:Enabled", "false");
         builder.UseSetting("Providers:AiService:BaseUrl", "http://127.0.0.1:59999");
         builder.UseSetting("Providers:YahooFinance:Enabled", "false");
         builder.UseSetting("Providers:NseIndia:Enabled", "false");

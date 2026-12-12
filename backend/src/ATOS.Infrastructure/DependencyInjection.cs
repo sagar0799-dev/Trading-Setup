@@ -32,6 +32,8 @@ public static class DependencyInjection
         });
 
         services.AddHttpClient();
+        services.AddDataProtection();
+        services.AddSingleton<ISecretProtector, SecretProtector>();
         services.AddSingleton<IResilientHttpExecutor, ResilientHttpExecutor>();
 
         services.AddScoped<IAtosDbContext>(sp => sp.GetRequiredService<AtosDbContext>());
@@ -57,6 +59,7 @@ public static class DependencyInjection
         services.AddScoped<IAiServiceClient, AiServiceClient>();
         services.AddScoped<IPortfolioEngine, PortfolioEngine>();
         services.AddScoped<IMarketIntelligenceEngine, MarketIntelligenceEngine>();
+        services.AddScoped<DailyPaperScheduleService>();
 
         // Event-Driven Market Event Bus + Reactive Subscribers
         services.AddSingleton<InMemoryMarketEventBus>();

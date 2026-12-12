@@ -137,12 +137,18 @@ public sealed class UpdateSettingsCommandHandler : IRequestHandler<UpdateSetting
     private readonly IAtosDbContext _db;
     private readonly IEventStreamPublisher _events;
     private readonly IPortfolioEngine _portfolio;
+    private readonly ISecretProtector _protector;
 
-    public UpdateSettingsCommandHandler(IAtosDbContext db, IEventStreamPublisher events, IPortfolioEngine portfolio)
+    public UpdateSettingsCommandHandler(
+        IAtosDbContext db,
+        IEventStreamPublisher events,
+        IPortfolioEngine portfolio,
+        ISecretProtector protector)
     {
         _db = db;
         _events = events;
         _portfolio = portfolio;
+        _protector = protector;
     }
 
     public async Task<SystemSettings> Handle(UpdateSettingsCommand request, CancellationToken ct)
@@ -151,6 +157,12 @@ public sealed class UpdateSettingsCommandHandler : IRequestHandler<UpdateSetting
         if (current == null)
         {
             current = request.Updated;
+            current.GrowwAccessToken = _protector.Protect(current.GrowwAccessToken);
+            current.ShoonyaPassword = _protector.Protect(current.ShoonyaPassword);
+            current.ShoonyaApiKey = _protector.Protect(current.ShoonyaApiKey);
+            current.ShoonyaTotpSecret = _protector.Protect(current.ShoonyaTotpSecret);
+            current.NewsApiKey = _protector.Protect(current.NewsApiKey);
+            current.GNewsApiKey = _protector.Protect(current.GNewsApiKey);
             _db.SystemSettings.Add(current);
         }
         else
@@ -185,6 +197,7 @@ public sealed class UpdateSettingsCommandHandler : IRequestHandler<UpdateSetting
                 current.PaperTradingMode = u.PaperTradingMode;
             }
             current.AutoTradingEnabled = u.AutoTradingEnabled;
+            current.AutoDailyPaperSchedule = u.AutoDailyPaperSchedule;
             current.TradingStartIst = u.TradingStartIst;
             current.TradingEndIst = u.TradingEndIst;
             current.ActiveStrategy = u.ActiveStrategy;
@@ -192,14 +205,14 @@ public sealed class UpdateSettingsCommandHandler : IRequestHandler<UpdateSetting
             current.LlmModel = u.LlmModel;
             current.ActiveBroker = string.IsNullOrWhiteSpace(u.ActiveBroker) ? current.ActiveBroker : u.ActiveBroker;
             current.GrowwSegment = string.IsNullOrWhiteSpace(u.GrowwSegment) ? current.GrowwSegment : u.GrowwSegment;
-            if (!string.IsNullOrWhiteSpace(u.GrowwAccessToken) && !u.GrowwAccessToken.StartsWith("****")) current.GrowwAccessToken = u.GrowwAccessToken;
+            if (!string.IsNullOrWhiteSpace(u.GrowwAccessToken) && !u.GrowwAccessToken.StartsWith("****")) current.GrowwAccessToken = _protector.Protect(u.GrowwAccessToken);
             current.ShoonyaUserId = u.ShoonyaUserId;
-            if (!string.IsNullOrWhiteSpace(u.ShoonyaPassword) && !u.ShoonyaPassword.StartsWith("****")) current.ShoonyaPassword = u.ShoonyaPassword;
+            if (!string.IsNullOrWhiteSpace(u.ShoonyaPassword) && !u.ShoonyaPassword.StartsWith("****")) current.ShoonyaPassword = _protector.Protect(u.ShoonyaPassword);
             current.ShoonyaVendorCode = u.ShoonyaVendorCode;
-            if (!string.IsNullOrWhiteSpace(u.ShoonyaApiKey) && !u.ShoonyaApiKey.StartsWith("****")) current.ShoonyaApiKey = u.ShoonyaApiKey;
-            if (!string.IsNullOrWhiteSpace(u.ShoonyaTotpSecret) && !u.ShoonyaTotpSecret.StartsWith("****")) current.ShoonyaTotpSecret = u.ShoonyaTotpSecret;
-            if (!string.IsNullOrWhiteSpace(u.NewsApiKey) && !u.NewsApiKey.StartsWith("****")) current.NewsApiKey = u.NewsApiKey;
-            if (!string.IsNullOrWhiteSpace(u.GNewsApiKey) && !u.GNewsApiKey.StartsWith("****")) current.GNewsApiKey = u.GNewsApiKey;
+            if (!string.IsNullOrWhiteSpace(u.ShoonyaApiKey) && !u.ShoonyaApiKey.StartsWith("****")) current.ShoonyaApiKey = _protector.Protect(u.ShoonyaApiKey);
+            if (!string.IsNullOrWhiteSpace(u.ShoonyaTotpSecret) && !u.ShoonyaTotpSecret.StartsWith("****")) current.ShoonyaTotpSecret = _protector.Protect(u.ShoonyaTotpSecret);
+            if (!string.IsNullOrWhiteSpace(u.NewsApiKey) && !u.NewsApiKey.StartsWith("****")) current.NewsApiKey = _protector.Protect(u.NewsApiKey);
+            if (!string.IsNullOrWhiteSpace(u.GNewsApiKey) && !u.GNewsApiKey.StartsWith("****")) current.GNewsApiKey = _protector.Protect(u.GNewsApiKey);
             current.NotificationWebhookUrl = u.NotificationWebhookUrl;
             current.TrackedSymbolsCsv = u.TrackedSymbolsCsv;
             current.UpdatedAtUtc = DateTime.UtcNow;

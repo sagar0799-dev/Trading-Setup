@@ -32,6 +32,11 @@ public sealed class PaperTradingOptions
     public decimal PassMaxDrawdownPercent { get; set; } = 1.0m;
     public decimal PassMinReturnPercent { get; set; } = 0.5m;
     public int PassMinTradesCount { get; set; } = 3;
+    public bool AutoStartOnMarketDays { get; set; } = true;
+    public string AutoStartTimeIst { get; set; } = "10:00";
+    public string AutoStopTimeIst { get; set; } = "15:00";
+    public bool RequireOneTimeBrokerCredentials { get; set; } = true;
+    public bool RunDailyLearningAtStop { get; set; } = true;
 }
 
 /// <summary>

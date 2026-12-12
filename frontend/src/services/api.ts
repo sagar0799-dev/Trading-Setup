@@ -1,6 +1,7 @@
 import * as signalR from '@microsoft/signalr';
 import type {
   AgentState,
+  AuthenticatedOperator,
   BacktestResult,
   BackgroundServiceHealth,
   DashboardDto,
@@ -13,6 +14,7 @@ import type {
   MarketIntelligenceSnapshot,
   MarketMemoryRecord,
   MarketQuoteSnapshot,
+  MicrosoftAuthConfig,
   PaperTradingSummary,
   PortfolioAllocationPlan,
   RotationRecommendation,
@@ -29,10 +31,20 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
+type TokenProvider = () => Promise<string | null>;
+let authTokenProvider: TokenProvider | null = null;
+
+export function setAuthTokenProvider(provider: TokenProvider | null) {
+  authTokenProvider = provider;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = path === '/api/auth/config' ? null : await authTokenProvider?.().catch(() => null);
+  const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
+    headers: { 'Content-Type': 'application/json', ...authHeader, ...(init?.headers || {}) },
   });
   if (!res.ok) {
     throw new Error(`API ${path} failed (${res.status})`);
@@ -41,6 +53,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getAuthConfig: () => request<MicrosoftAuthConfig>('/api/auth/config'),
+  getAuthMe: () => request<AuthenticatedOperator>('/api/auth/me'),
   getDashboard: () => request<DashboardDto>('/api/dashboard'),
   toggleKillSwitch: (activate: boolean, reason = 'Operator Override') =>
     request<{ killSwitchActive: boolean }>('/api/dashboard/kill-switch', {
@@ -164,7 +178,9 @@ export const api = {
 export function createTradingHubConnection() {
   const hubUrl = API_BASE ? `${API_BASE}/hubs/events` : '/hubs/events';
   return new signalR.HubConnectionBuilder()
-    .withUrl(hubUrl)
+    .withUrl(hubUrl, {
+      accessTokenFactory: async () => (await authTokenProvider?.().catch(() => null)) || '',
+    })
     .withAutomaticReconnect()
     .configureLogging(signalR.LogLevel.Warning)
     .build();

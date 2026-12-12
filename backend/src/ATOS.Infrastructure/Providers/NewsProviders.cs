@@ -15,12 +15,14 @@ public sealed class NewsApiProvider : INewsProvider
     private readonly IResilientHttpExecutor _http;
     private readonly ProviderEndpointOptions _options;
     private readonly IAtosDbContext _db;
+    private readonly ISecretProtector? _protector;
 
-    public NewsApiProvider(IResilientHttpExecutor http, IOptions<ProvidersOptions> providers, IAtosDbContext db)
+    public NewsApiProvider(IResilientHttpExecutor http, IOptions<ProvidersOptions> providers, IAtosDbContext db, ISecretProtector? protector = null)
     {
         _http = http;
         _options = providers.Value.NewsApi;
         _db = db;
+        _protector = protector;
     }
 
     public string ProviderName => "NewsAPI";
@@ -30,7 +32,8 @@ public sealed class NewsApiProvider : INewsProvider
     {
         if (!IsEnabled) return Array.Empty<NewsArticle>();
         var dbSettings = await _db.SystemSettings.FirstOrDefaultAsync(ct);
-        var apiKey = !string.IsNullOrWhiteSpace(dbSettings?.NewsApiKey) ? dbSettings.NewsApiKey : _options.ApiKey;
+        var dbKey = _protector != null ? _protector.Unprotect(dbSettings?.NewsApiKey) : dbSettings?.NewsApiKey;
+        var apiKey = !string.IsNullOrWhiteSpace(dbKey) ? dbKey : _options.ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey)) return Array.Empty<NewsArticle>();
 
         var query = string.Join(" OR ", symbols.Take(5));
@@ -81,12 +84,14 @@ public sealed class GNewsProvider : INewsProvider
     private readonly IResilientHttpExecutor _http;
     private readonly ProviderEndpointOptions _options;
     private readonly IAtosDbContext _db;
+    private readonly ISecretProtector? _protector;
 
-    public GNewsProvider(IResilientHttpExecutor http, IOptions<ProvidersOptions> providers, IAtosDbContext db)
+    public GNewsProvider(IResilientHttpExecutor http, IOptions<ProvidersOptions> providers, IAtosDbContext db, ISecretProtector? protector = null)
     {
         _http = http;
         _options = providers.Value.GNews;
         _db = db;
+        _protector = protector;
     }
 
     public string ProviderName => "GNews";
@@ -96,7 +101,8 @@ public sealed class GNewsProvider : INewsProvider
     {
         if (!IsEnabled) return Array.Empty<NewsArticle>();
         var dbSettings = await _db.SystemSettings.FirstOrDefaultAsync(ct);
-        var apiKey = !string.IsNullOrWhiteSpace(dbSettings?.GNewsApiKey) ? dbSettings.GNewsApiKey : _options.ApiKey;
+        var dbKey = _protector != null ? _protector.Unprotect(dbSettings?.GNewsApiKey) : dbSettings?.GNewsApiKey;
+        var apiKey = !string.IsNullOrWhiteSpace(dbKey) ? dbKey : _options.ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey)) return Array.Empty<NewsArticle>();
 
         var url = $"{_options.BaseUrl.TrimEnd('/')}/search?q={Uri.EscapeDataString("NSE Nifty Reliance TCS")}&lang=en&country=in&max=10&apikey={Uri.EscapeDataString(apiKey)}";

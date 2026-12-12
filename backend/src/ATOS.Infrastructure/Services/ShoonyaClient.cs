@@ -71,6 +71,7 @@ public class ShoonyaClient : IShoonyaClient
     private readonly ShoonyaProviderOptions _options;
     private readonly TradingDefaultsOptions _defaults;
     private readonly ILogger<ShoonyaClient> _logger;
+    private readonly ISecretProtector? _protector;
 
     public ShoonyaClient(
         IResilientHttpExecutor http,
@@ -80,7 +81,8 @@ public class ShoonyaClient : IShoonyaClient
         ShoonyaWebSocketClient wsClient,
         IOptions<ProvidersOptions> providers,
         IOptions<TradingDefaultsOptions> defaults,
-        ILogger<ShoonyaClient> logger)
+        ILogger<ShoonyaClient> logger,
+        ISecretProtector? protector = null)
     {
         _http = http;
         _db = db;
@@ -90,7 +92,10 @@ public class ShoonyaClient : IShoonyaClient
         _options = providers.Value.Shoonya;
         _defaults = defaults.Value;
         _logger = logger;
+        _protector = protector;
     }
+
+    private string Unprotect(string? val) => _protector != null ? _protector.Unprotect(val) : (val ?? string.Empty);
 
     public bool IsConnected => _session.IsConnected;
 
@@ -107,10 +112,14 @@ public class ShoonyaClient : IShoonyaClient
         var corrId = Guid.NewGuid().ToString("N")[..12];
         var sw = Stopwatch.StartNew();
 
+        var rawPassword = Unprotect(settings.ShoonyaPassword);
+        var rawApiKey = Unprotect(settings.ShoonyaApiKey);
+        var rawTotpSecret = Unprotect(settings.ShoonyaTotpSecret);
+
         var hasLiveCredentials = !string.IsNullOrWhiteSpace(settings.ShoonyaUserId)
-                                 && !string.IsNullOrWhiteSpace(settings.ShoonyaPassword)
+                                 && !string.IsNullOrWhiteSpace(rawPassword)
                                  && !string.IsNullOrWhiteSpace(settings.ShoonyaVendorCode)
-                                 && !string.IsNullOrWhiteSpace(settings.ShoonyaApiKey);
+                                 && !string.IsNullOrWhiteSpace(rawApiKey);
 
         if (!forceLiveAuth && (settings.PaperTradingMode || !hasLiveCredentials))
         {
@@ -133,8 +142,8 @@ public class ShoonyaClient : IShoonyaClient
 
         var factor2 = !string.IsNullOrWhiteSpace(otpOverride)
             ? otpOverride.Trim()
-            : !string.IsNullOrWhiteSpace(settings.ShoonyaTotpSecret)
-                ? TotpGenerator.ComputeTotp(settings.ShoonyaTotpSecret)
+            : !string.IsNullOrWhiteSpace(rawTotpSecret)
+                ? TotpGenerator.ComputeTotp(rawTotpSecret)
                 : Environment.GetEnvironmentVariable("SHOONYA_TOTP") ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(factor2))
@@ -146,9 +155,9 @@ public class ShoonyaClient : IShoonyaClient
 
         try
         {
-            var appKeyRaw = $"{settings.ShoonyaUserId.Trim()}|{settings.ShoonyaApiKey.Trim()}";
+            var appKeyRaw = $"{settings.ShoonyaUserId.Trim()}|{rawApiKey.Trim()}";
             var appKeyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(appKeyRaw))).ToLowerInvariant();
-            var passwordHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settings.ShoonyaPassword))).ToLowerInvariant();
+            var passwordHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawPassword))).ToLowerInvariant();
 
             var payload = new
             {

@@ -1,0 +1,17 @@
+name: Market Hours Paper Trading Keepalive (10:00 - 15:00 IST)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Mon-Fri 09:55 to 15:05 IST = 04:25 to 09:35 UTC
+    - cron: '25,40,55 4 * * 1-5'
+    - cron: '*/15 5-8 * * 1-5'
+    - cron: '0,15,30 9 * * 1-5'
+
+jobs:
+  wake-atos-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping ATOS backend health to keep market-hours paper engine active (within Always-Free quota)
+        run: |
+          curl -fsS --max-time 30 https://atos-backend-free.bravehill-4e1b4092.centralindia.azurecontainerapps.io/health

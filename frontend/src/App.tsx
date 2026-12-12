@@ -12,21 +12,31 @@ import {
   History,
   LayoutDashboard,
   LineChart,
+  LogOut,
   MessageSquare,
   PieChart,
   Radar,
   Settings,
+  ShieldCheck,
   Terminal,
 } from 'lucide-react';
-import { api, createTradingHubConnection } from './services/api';
+import { api, createTradingHubConnection, setAuthTokenProvider } from './services/api';
+import {
+  acquireBearerToken,
+  initializeMsal,
+  redirectToMicrosoftLogin,
+  signOutMicrosoft,
+} from './services/msalAuth';
 import type {
   AgentState,
+  AuthenticatedOperator,
   BackgroundServiceHealth,
   DashboardDto,
   DataSourceState,
   GrowwConnectionStatus,
   LivePositionCard,
   MarketQuoteSnapshot,
+  MicrosoftAuthConfig,
   PaperTradingSummary,
   ShoonyaConnectionStatus,
   SystemEvent,
@@ -50,6 +60,7 @@ import { LearningPage } from './pages/LearningPage';
 import { BacktestingPage } from './pages/BacktestingPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AssistantPage } from './pages/AssistantPage';
+import { LoginPage } from './pages/LoginPage';
 
 type NavTab =
   | 'dashboard'
@@ -84,7 +95,32 @@ const NAV_ITEMS: { id: NavTab; label: string; icon: React.ComponentType<{ classN
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
+const ENV_AUTH_ENABLED = import.meta.env.VITE_AUTH_ENABLED === 'true';
+const ENV_TENANT_ID = import.meta.env.VITE_AZURE_TENANT_ID || '';
+const ENV_CLIENT_ID = import.meta.env.VITE_AZURE_CLIENT_ID || '';
+const ENV_API_SCOPE =
+  import.meta.env.VITE_AZURE_API_SCOPE ||
+  (ENV_CLIENT_ID ? `api://${ENV_CLIENT_ID}/ATOS.Access` : '');
+
+const BUILD_TIME_AUTH_CONFIG: MicrosoftAuthConfig | null =
+  ENV_AUTH_ENABLED && ENV_TENANT_ID && ENV_CLIENT_ID
+    ? {
+      enabled: true,
+      tenantId: ENV_TENANT_ID,
+      clientId: ENV_CLIENT_ID,
+      authority: `https://login.microsoftonline.com/${ENV_TENANT_ID}`,
+      scope: ENV_API_SCOPE,
+    }
+    : null;
+
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [redirectingToEntra, setRedirectingToEntra] = useState(false);
+  const [authConfig, setAuthConfig] = useState<MicrosoftAuthConfig | null>(BUILD_TIME_AUTH_CONFIG);
+  const [operator, setOperator] = useState<AuthenticatedOperator | null>(null);
+  const [authError, setAuthError] = useState('');
+  const [authRetryCounter, setAuthRetryCounter] = useState(0);
+
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [timeTravelOpen, setTimeTravelOpen] = useState(false);
   const [signalRStatus, setSignalRStatus] = useState<'connected' | 'connecting' | 'offline'>('connecting');
@@ -103,7 +139,131 @@ export default function App() {
   const [shoonyaStatus, setShoonyaStatus] = useState<ShoonyaConnectionStatus | null>(null);
   const [growwStatus, setGrowwStatus] = useState<GrowwConnectionStatus | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    setAuthReady(false);
+    setAuthError('');
+    (async () => {
+      let resolvedCfg: MicrosoftAuthConfig | null = null;
+      try {
+        resolvedCfg = await api.getAuthConfig();
+      } catch {
+        resolvedCfg = BUILD_TIME_AUTH_CONFIG;
+      }
+
+      if (!active) return;
+
+      if (!resolvedCfg) {
+        setAuthConfig(null);
+        setAuthTokenProvider(null);
+        setOperator(null);
+        setAuthError('Unable to reach ATOS Security Gateway. Please retry once the backend is awake.');
+        setAuthReady(true);
+        return;
+      }
+
+      setAuthConfig(resolvedCfg);
+
+      if (!resolvedCfg.enabled) {
+        setAuthTokenProvider(null);
+        const me = await api.getAuthMe().catch(() => ({
+          authenticated: true,
+          authEnabled: false,
+          name: 'Local Operator',
+          email: '',
+          objectId: '',
+        }));
+        if (active) setOperator(me);
+      } else {
+        setAuthTokenProvider(() => acquireBearerToken(resolvedCfg!));
+        let account = null;
+        let fromRedirect = false;
+        try {
+          const msalRes = await initializeMsal(resolvedCfg);
+          account = msalRes.account;
+          fromRedirect = msalRes.fromRedirect;
+        } catch (err) {
+          if (active) {
+            setAuthError(err instanceof Error ? err.message : 'Microsoft Entra sign-in failed.');
+            setAuthReady(true);
+          }
+          return;
+        }
+
+        const token = account ? await acquireBearerToken(resolvedCfg) : null;
+        const justSignedOut = sessionStorage.getItem('atos_signed_out') === '1';
+
+        if (!account || !token) {
+          if (!justSignedOut && !fromRedirect) {
+            if (active) setRedirectingToEntra(true);
+            await redirectToMicrosoftLogin(resolvedCfg);
+            return;
+          }
+          if (fromRedirect && !token && active) {
+            setAuthError('Microsoft login completed without a usable token. Click Sign in with Microsoft to retry.');
+          }
+          if (active) setAuthReady(true);
+          return;
+        }
+
+        sessionStorage.removeItem('atos_signed_out');
+        try {
+          const me = await api.getAuthMe();
+          if (active) setOperator(me);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('(401)') || msg.includes('(403)')) {
+            if (active) {
+              setOperator(null);
+              setAuthError('Your Microsoft account is not authorized to access this ATOS trading terminal.');
+            }
+          } else if (active) {
+            setOperator({
+              authenticated: true,
+              authEnabled: true,
+              name: account.name || account.username,
+              email: account.username,
+              objectId: account.localAccountId || '',
+            });
+          }
+        }
+      }
+
+      if (active) setAuthReady(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authRetryCounter]);
+
+  const handleMicrosoftSignIn = async () => {
+    if (!authConfig) return;
+    setAuthError('');
+    sessionStorage.removeItem('atos_signed_out');
+    setRedirectingToEntra(true);
+    try {
+      await redirectToMicrosoftLogin(authConfig);
+    } catch (err) {
+      setRedirectingToEntra(false);
+      setOperator(null);
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Microsoft authentication failed or account is not authorized.',
+      );
+    }
+  };
+
+  const handleMicrosoftSignOut = async () => {
+    sessionStorage.setItem('atos_signed_out', '1');
+    setOperator(null);
+    await signOutMicrosoft().catch(() => {});
+  };
+
+  const isAuthorizedSession = authReady && Boolean(authConfig) && (!authConfig?.enabled || Boolean(operator));
+
   const loadAll = useCallback(async () => {
+    if (!isAuthorizedSession) return;
     try {
       const [d, ev, sc, dec, ord, st, ps, lp, svcs, sh, gr] = await Promise.all([
         api.getDashboard(),
@@ -134,15 +294,17 @@ export default function App() {
     } catch {
       // Backend may still be booting
     }
-  }, []);
+  }, [isAuthorizedSession]);
 
   useEffect(() => {
+    if (!isAuthorizedSession) return;
     loadAll();
     const interval = setInterval(loadAll, 15000);
     return () => clearInterval(interval);
-  }, [loadAll]);
+  }, [isAuthorizedSession, loadAll]);
 
   useEffect(() => {
+    if (!isAuthorizedSession) return;
     const conn = createTradingHubConnection();
 
     conn.on('SystemEvent', (evt: SystemEvent) => {
@@ -175,7 +337,7 @@ export default function App() {
       .start()
       .then(() => {
         setSignalRStatus('connected');
-        conn.invoke('JoinDashboard').catch(() => {});
+        conn.invoke('JoinDashboard').catch(() => { });
       })
       .catch(() => setSignalRStatus('offline'));
 
@@ -186,7 +348,32 @@ export default function App() {
     return () => {
       conn.stop();
     };
-  }, []);
+  }, [isAuthorizedSession]);
+
+  if (!authReady || redirectingToEntra) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#090d16] text-xs text-slate-400">
+        {redirectingToEntra
+          ? 'Redirecting to Microsoft Entra ID login...'
+          : 'Verifying Microsoft Entra session...'}
+      </div>
+    );
+  }
+
+  if (!authConfig) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#090d16] p-4 text-center text-xs text-slate-300">
+        <p>{authError || 'Unable to verify authentication configuration.'}</p>
+        <Button size="sm" onClick={() => setAuthRetryCounter((c) => c + 1)}>
+          Retry Security Check
+        </Button>
+      </div>
+    );
+  }
+
+  if (authConfig.enabled && !operator) {
+    return <LoginPage authConfig={authConfig} error={authError} onSignIn={handleMicrosoftSignIn} />;
+  }
 
   return (
     <div className="flex min-h-screen bg-[#090d16] text-slate-100">
@@ -209,11 +396,10 @@ export default function App() {
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
-                  active
-                    ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
-                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
-                }`}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${active
+                  ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                  }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{label}</span>
@@ -256,6 +442,20 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {operator?.authEnabled && (
+              <div className="hidden items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-300 md:flex">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                <span>{operator.email || operator.name}</span>
+                <button
+                  type="button"
+                  onClick={handleMicrosoftSignOut}
+                  className="ml-1 inline-flex items-center gap-1 text-slate-400 hover:text-rose-400"
+                  title="Sign out"
+                >
+                  <LogOut className="h-3 w-3" />
+                </button>
+              </div>
+            )}
             <Button
               size="sm"
               variant={growwStatus?.connected || shoonyaStatus?.connected ? 'secondary' : 'primary'}
@@ -279,9 +479,9 @@ export default function App() {
               quotes.length > 0
                 ? quotes.map((q) => q.symbol)
                 : (settings?.trackedSymbolsCsv || '')
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean);
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
             return (
               <>
                 {activeTab === 'dashboard' && (

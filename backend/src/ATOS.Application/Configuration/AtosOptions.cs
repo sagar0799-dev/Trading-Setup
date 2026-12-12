@@ -36,8 +36,8 @@ public sealed class TradingDefaultsOptions
     public string ActiveStrategy { get; set; } = "AdaptiveMultiFactor";
     public string LlmProvider { get; set; } = "BuiltInQuantLLM";
     public string LlmModel { get; set; } = "gemini-2.5-flash";
-    public string TradingStartIst { get; set; } = "09:15";
-    public string TradingEndIst { get; set; } = "15:15";
+    public string TradingStartIst { get; set; } = "10:00";
+    public string TradingEndIst { get; set; } = "15:00";
     public bool PaperTradingMode { get; set; } = true;
     public bool AutoTradingEnabled { get; set; } = false;
 }
@@ -102,4 +102,18 @@ public sealed class SecurityOptions
 
     public string[] AllowedOrigins { get; set; } = Array.Empty<string>();
     public bool EnableSwagger { get; set; } = true;
+    public string EncryptionKey { get; set; } = string.Empty;
+}
+
+public sealed class MicrosoftAuthOptions
+{
+    public const string SectionName = "Auth:Microsoft";
+
+    public bool Enabled { get; set; } = false;
+    public string Instance { get; set; } = "https://login.microsoftonline.com/";
+    public string TenantId { get; set; } = string.Empty;
+    public string ClientId { get; set; } = string.Empty;
+    public string Scope { get; set; } = "ATOS.Access";
+    public string[] AllowedEmails { get; set; } = Array.Empty<string>();
+    public string[] AllowedObjectIds { get; set; } = Array.Empty<string>();
 }

@@ -12,11 +12,13 @@ public class BrokerController : ControllerBase
 {
     private readonly IShoonyaClient _shoonya;
     private readonly IAtosDbContext _db;
+    private readonly ISecretProtector _protector;
 
-    public BrokerController(IShoonyaClient shoonya, IAtosDbContext db)
+    public BrokerController(IShoonyaClient shoonya, IAtosDbContext db, ISecretProtector protector)
     {
         _shoonya = shoonya;
         _db = db;
+        _protector = protector;
     }
 
     [HttpGet("status")]
@@ -44,10 +46,10 @@ public class BrokerController : ControllerBase
         }
 
         if (!string.IsNullOrWhiteSpace(body.UserId)) settings.ShoonyaUserId = body.UserId.Trim();
-        if (!string.IsNullOrWhiteSpace(body.Password) && !body.Password.StartsWith("****")) settings.ShoonyaPassword = body.Password;
+        if (!string.IsNullOrWhiteSpace(body.Password) && !body.Password.StartsWith("****")) settings.ShoonyaPassword = _protector.Protect(body.Password);
         if (!string.IsNullOrWhiteSpace(body.VendorCode)) settings.ShoonyaVendorCode = body.VendorCode.Trim();
-        if (!string.IsNullOrWhiteSpace(body.ApiKey) && !body.ApiKey.StartsWith("****")) settings.ShoonyaApiKey = body.ApiKey.Trim();
-        if (!string.IsNullOrWhiteSpace(body.TotpSecret) && !body.TotpSecret.StartsWith("****")) settings.ShoonyaTotpSecret = body.TotpSecret.Trim();
+        if (!string.IsNullOrWhiteSpace(body.ApiKey) && !body.ApiKey.StartsWith("****")) settings.ShoonyaApiKey = _protector.Protect(body.ApiKey.Trim());
+        if (!string.IsNullOrWhiteSpace(body.TotpSecret) && !body.TotpSecret.StartsWith("****")) settings.ShoonyaTotpSecret = _protector.Protect(body.TotpSecret.Trim());
         if (body.EnableAutoTrading)
         {
             settings.AutoTradingEnabled = true;
@@ -86,11 +88,13 @@ public class GrowwBrokerController : ControllerBase
 {
     private readonly GrowwBrokerClient _groww;
     private readonly IAtosDbContext _db;
+    private readonly ISecretProtector _protector;
 
-    public GrowwBrokerController(GrowwBrokerClient groww, IAtosDbContext db)
+    public GrowwBrokerController(GrowwBrokerClient groww, IAtosDbContext db, ISecretProtector protector)
     {
         _groww = groww;
         _db = db;
+        _protector = protector;
     }
 
     [HttpGet("status")]
@@ -109,7 +113,7 @@ public class GrowwBrokerController : ControllerBase
         }
 
         if (!string.IsNullOrWhiteSpace(body.AccessToken) && !body.AccessToken.StartsWith("****"))
-            settings.GrowwAccessToken = body.AccessToken.Trim();
+            settings.GrowwAccessToken = _protector.Protect(body.AccessToken.Trim());
         if (!string.IsNullOrWhiteSpace(body.Segment))
             settings.GrowwSegment = body.Segment.Trim().ToUpperInvariant();
         settings.UpdatedAtUtc = DateTime.UtcNow;

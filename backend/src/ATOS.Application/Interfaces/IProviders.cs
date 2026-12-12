@@ -31,6 +31,16 @@ public interface IResilientHttpExecutor
 }
 
 /// <summary>
+/// Encrypts and masks sensitive broker/API credentials at rest.
+/// </summary>
+public interface ISecretProtector
+{
+    string Protect(string? plainText);
+    string Unprotect(string? protectedOrPlain);
+    string Mask(string? protectedOrPlain);
+}
+
+/// <summary>
 /// Abstraction for market data providers (Yahoo Finance, NSE India, TejHQ, Shoonya, etc.) following Open/Closed Principle.
 /// </summary>
 public interface IMarketDataProvider

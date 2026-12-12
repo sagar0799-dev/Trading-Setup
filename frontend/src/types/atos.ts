@@ -220,6 +220,8 @@ export interface SystemSettings {
   killSwitchActive: boolean;
   paperTradingMode: boolean;
   autoTradingEnabled: boolean;
+  autoDailyPaperSchedule?: boolean;
+  lastAutoPaperSessionDateIst?: string | null;
   tradingStartIst: string;
   tradingEndIst: string;
   activeStrategy: string;
@@ -492,4 +494,20 @@ export interface SimilarPatternSearchResult {
   avgHoldingDays: number;
   confidenceScore: number;
   matchingEvents: MarketMemoryRecord[];
+}
+
+export interface MicrosoftAuthConfig {
+  enabled: boolean;
+  tenantId: string;
+  clientId: string;
+  authority: string;
+  scope: string;
+}
+
+export interface AuthenticatedOperator {
+  authenticated: boolean;
+  authEnabled: boolean;
+  name: string;
+  email: string;
+  objectId: string;
 }

@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@azure/msal-browser": "^5.31.2",
     "@microsoft/signalr": "^8.0.7",
     "clsx": "^2.1.1",
     "lightweight-charts": "^4.2.1",

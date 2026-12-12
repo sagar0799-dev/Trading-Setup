@@ -398,7 +398,7 @@ public sealed class PortfolioEngine : IPortfolioEngine
         return cards;
     }
 
-    public async Task<MarketCloseReport> RunMarketCloseProcessingAsync(CancellationToken ct = default)
+    public async Task<MarketCloseReport> RunMarketCloseProcessingAsync(CancellationToken ct = default, string? tradingDateIst = null)
     {
         var corrId = Guid.NewGuid().ToString("N")[..12];
         await _collector.RefreshQuotesAsync(ct);
@@ -413,7 +413,9 @@ public sealed class PortfolioEngine : IPortfolioEngine
         }
         var patterns = await _intelligence.RunPatternDiscoveryAsync(ct);
 
-        var todayIst = DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes).ToString("yyyy-MM-dd");
+        var todayIst = string.IsNullOrWhiteSpace(tradingDateIst)
+            ? DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes).ToString("yyyy-MM-dd")
+            : tradingDateIst;
         var summary = await GetPaperTradingSummaryAsync(ct);
         var ledger = await _db.TradeLedgers.OrderByDescending(t => t.SellTimeUtc).ToListAsync(ct);
 

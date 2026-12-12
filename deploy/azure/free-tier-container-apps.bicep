@@ -18,6 +18,21 @@ param postgresConnectionString string = ''
 @secure()
 param shoonyaTotpSecret string = ''
 
+@description('Enable Microsoft Entra ID authentication on ATOS API and Web UI')
+param authEnabled bool = true
+
+@description('Microsoft Entra ID Tenant ID')
+param authTenantId string = '8e4f6933-48a1-420c-8da8-582b76a258fc'
+
+@description('Microsoft Entra ID Application (Client) ID')
+param authClientId string = 'd9206eaa-04e5-440d-a63c-badfaa6d3925'
+
+@description('Authorized Microsoft operator email')
+param authAllowedEmail string = 'sagar.vyavhare0799@gmail.com'
+
+@description('Authorized Microsoft Entra Object ID')
+param authAllowedObjectId string = '21df428c-f65b-471e-87dd-4dc56aff7bc5'
+
 var usePostgres = !empty(postgresConnectionString)
 
 // Always Free Static Web App for React Dashboard (100 GB/mo bandwidth, hard-capped on Free SKU — never bills overages)
@@ -86,6 +101,12 @@ resource backendApiApp 'Microsoft.App/containerApps@2024-03-01' = {
               { name: 'UsePostgres', value: usePostgres ? 'true' : 'false' }
               { name: 'Providers__AiService__Enabled', value: 'false' }
               { name: 'Security__AllowedOrigins__0', value: 'https://${frontendSwa.properties.defaultHostname}' }
+              { name: 'Auth__Microsoft__Enabled', value: authEnabled && !empty(authClientId) ? 'true' : 'false' }
+              { name: 'Auth__Microsoft__TenantId', value: authTenantId }
+              { name: 'Auth__Microsoft__ClientId', value: authClientId }
+              { name: 'Auth__Microsoft__Scope', value: 'ATOS.Access' }
+              { name: 'Auth__Microsoft__AllowedEmails__0', value: authAllowedEmail }
+              { name: 'Auth__Microsoft__AllowedObjectIds__0', value: authAllowedObjectId }
             ],
             usePostgres ? [
               { name: 'ConnectionStrings__PostgreSQL', secretRef: 'pg-conn' }

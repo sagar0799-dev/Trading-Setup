@@ -43,8 +43,10 @@ public class SystemSettings : BaseEntity
     public bool PaperTradingStarted { get; set; } = false;
     public DateTime? PaperTradingStartedAtUtc { get; set; }
     public bool AutoTradingEnabled { get; set; } = false;
-    public string TradingStartIst { get; set; } = "09:15";
-    public string TradingEndIst { get; set; } = "15:15";
+    public bool AutoDailyPaperSchedule { get; set; } = true;
+    public string? LastAutoPaperSessionDateIst { get; set; }
+    public string TradingStartIst { get; set; } = "10:00";
+    public string TradingEndIst { get; set; } = "15:00";
     public string ActiveStrategy { get; set; } = "AdaptiveMultiFactor";
     public string ActiveBroker { get; set; } = "Shoonya"; // Shoonya | Groww
     public string LlmProvider { get; set; } = "BuiltInQuantLLM";

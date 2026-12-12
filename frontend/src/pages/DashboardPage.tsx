@@ -218,6 +218,11 @@ export function DashboardPage({
             <Badge variant={settings.paperTradingMode ? 'info' : 'success'}>
               {settings.paperTradingMode ? 'Paper Simulation Mode' : 'Live Broker Execution'}
             </Badge>
+            <Badge variant={settings.autoDailyPaperSchedule ? 'info' : 'muted'}>
+              {settings.autoDailyPaperSchedule
+                ? `Daily Schedule: ${settings.tradingStartIst}–${settings.tradingEndIst} IST`
+                : 'Manual Schedule'}
+            </Badge>
             <Badge variant={growwStatus?.connected || shoonyaStatus?.connected ? 'success' : 'muted'}>
               {growwStatus?.connected
                 ? `Groww ${growwStatus.mode}`
