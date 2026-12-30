@@ -169,12 +169,16 @@ public sealed class ResilientHttpExecutor : IResilientHttpExecutor
         }
 
         totalSw.Stop();
-        var failures = Interlocked.Increment(ref circuit.ConsecutiveFailures);
-        if (failures >= Math.Max(1, options.CircuitBreakerFailureThreshold))
+        // A single unknown/demerged ticker (404) is not a provider-wide outage; do not trip the circuit breaker for all symbols.
+        if (lastStatus != 404)
         {
-            circuit.OpenUntilUtc = DateTime.UtcNow.AddSeconds(Math.Max(5, options.CircuitBreakerBreakSeconds));
-            _logger.LogError("[{CorrelationId}] Circuit breaker TRIPPED for {Provider} after {Failures} failures until {OpenUntil:O}",
-                corrId, providerName, failures, circuit.OpenUntilUtc);
+            var failures = Interlocked.Increment(ref circuit.ConsecutiveFailures);
+            if (failures >= Math.Max(1, options.CircuitBreakerFailureThreshold))
+            {
+                circuit.OpenUntilUtc = DateTime.UtcNow.AddSeconds(Math.Max(5, options.CircuitBreakerBreakSeconds));
+                _logger.LogError("[{CorrelationId}] Circuit breaker TRIPPED for {Provider} after {Failures} failures until {OpenUntil:O}",
+                    corrId, providerName, failures, circuit.OpenUntilUtc);
+            }
         }
 
         return new ResilientHttpResult(false, lastStatus, string.Empty, false, totalSw.Elapsed.TotalMilliseconds,

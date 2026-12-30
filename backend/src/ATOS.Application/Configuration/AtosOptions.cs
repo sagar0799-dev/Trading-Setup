@@ -75,6 +75,9 @@ public sealed class ShoonyaProviderOptions : ProviderEndpointOptions
 public sealed class YahooFinanceOptions : ProviderEndpointOptions
 {
     public string ExchangeSuffix { get; set; } = ".NS";
+    public string FallbackBaseUrl { get; set; } = "https://query2.finance.yahoo.com";
+    public string BatchQuotePath { get; set; } = "/v7/finance/quote";
+    public int CrumbCacheMinutes { get; set; } = 30;
     public string ScreenerCookieUrl { get; set; } = "https://fc.yahoo.com";
     public string ScreenerCrumbPath { get; set; } = "/v1/test/getcrumb";
     public string ScreenerPath { get; set; } = "/v1/finance/screener?lang=en-IN&region=IN";

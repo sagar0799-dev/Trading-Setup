@@ -50,9 +50,18 @@ public static class DependencyInjection
         });
 
         services.AddHttpClient();
+        var yahooCookies = new System.Net.CookieContainer();
+        services.AddHttpClient("Yahoo Finance")
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                CookieContainer = yahooCookies,
+                UseCookies = true,
+                AllowAutoRedirect = true
+            });
         services.AddHttpClient("YahooScreener")
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
             {
+                CookieContainer = yahooCookies,
                 UseCookies = true,
                 AllowAutoRedirect = true
             });

@@ -56,6 +56,18 @@ public interface IMarketDataProvider
 }
 
 /// <summary>
+/// Optional batch-quote capability so providers like Yahoo Finance can fetch an entire watchlist in a single HTTP request.
+/// </summary>
+public interface IBatchMarketDataProvider
+{
+    Task<IReadOnlyDictionary<string, MarketQuoteSnapshot>> FetchQuotesBatchAsync(
+        IReadOnlyList<string> symbols,
+        string exchange,
+        string correlationId,
+        CancellationToken ct = default);
+}
+
+/// <summary>
 /// Discovers live market-wide top gainers / high-return NSE stocks dynamically without relying solely on a static list.
 /// </summary>
 public interface IMarketMoverDiscoveryProvider

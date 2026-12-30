@@ -82,48 +82,51 @@ public class MarketDataCollector : IMarketDataCollector
             .ToList();
 
         var liveProviders = _marketProviders.Where(p => p.IsEnabled && p.SupportsLiveQuotes).ToList();
+        var remainingSymbols = new List<string>(trackedSymbols);
         var updatedCount = 0;
 
         foreach (var provider in liveProviders)
         {
+            if (remainingSymbols.Count == 0) break;
+
             var sw = Stopwatch.StartNew();
             var providerSuccesses = 0;
+            var attemptedCount = remainingSymbols.Count;
             string? lastError = null;
+            var resolvedThisProvider = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var sym in trackedSymbols)
+            // 1. Prefer batch-quote call (e.g. Yahoo v7/finance/quote fetches all NSE stocks in 1 HTTP call)
+            if (provider is IBatchMarketDataProvider batchProvider)
+            {
+                try
+                {
+                    var batch = await batchProvider.FetchQuotesBatchAsync(remainingSymbols, exchange, correlationId, ct);
+                    foreach (var kv in batch)
+                    {
+                        var fetched = kv.Value;
+                        await ApplyFetchedQuoteAsync(quotes, fetched, shouldWriteQuotesToDb, correlationId, ct);
+                        resolvedThisProvider.Add(kv.Key);
+                        providerSuccesses++;
+                        updatedCount++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex.Message;
+                    _logger.LogWarning(ex, "[{CorrelationId}] Batch quote fetch failed for {Provider}", correlationId, provider.ProviderName);
+                }
+            }
+
+            // 2. Fall back to per-symbol fetch only for symbols not resolved by batch
+            foreach (var sym in remainingSymbols.Where(s => !resolvedThisProvider.Contains(s)).ToList())
             {
                 try
                 {
                     var fetched = await provider.FetchQuoteAsync(sym, exchange, correlationId, ct);
                     if (fetched == null) continue;
 
-                    var existing = quotes.FirstOrDefault(q => q.Symbol == sym);
-                    if (existing == null)
-                    {
-                        if (shouldWriteQuotesToDb) _db.MarketQuotes.Add(fetched);
-                        quotes.Add(fetched);
-                        existing = fetched;
-                    }
-                    else
-                    {
-                        existing.Ltp = fetched.Ltp;
-                        existing.Open = fetched.Open > 0 ? fetched.Open : existing.Open;
-                        if (fetched.High > 0) existing.High = fetched.High;
-                        if (fetched.Low > 0) existing.Low = fetched.Low;
-                        existing.PreviousClose = fetched.PreviousClose > 0 ? fetched.PreviousClose : existing.PreviousClose;
-                        existing.ChangePercent = fetched.ChangePercent;
-                        if (fetched.Volume > 0) existing.Volume = fetched.Volume;
-                        if (fetched.Vwap > 0) existing.Vwap = fetched.Vwap;
-                        if (fetched.TotalBuyQuantity > 0) existing.TotalBuyQuantity = fetched.TotalBuyQuantity;
-                        if (fetched.TotalSellQuantity > 0) existing.TotalSellQuantity = fetched.TotalSellQuantity;
-                        if (fetched.BidAskImbalance != 0) existing.BidAskImbalance = fetched.BidAskImbalance;
-                        existing.Trend = fetched.Trend;
-                        existing.UpdatedAtUtc = DateTime.UtcNow;
-                    }
-
-                    await _events.BroadcastQuoteAsync(existing, ct);
-                    await _eventBus.PublishAsync(new MarketBusEvent(
-                        MarketEventType.MarketTick, existing.Symbol, DateTime.UtcNow, correlationId, existing), ct);
+                    await ApplyFetchedQuoteAsync(quotes, fetched, shouldWriteQuotesToDb, correlationId, ct);
+                    resolvedThisProvider.Add(sym);
                     providerSuccesses++;
                     updatedCount++;
                 }
@@ -134,18 +137,19 @@ public class MarketDataCollector : IMarketDataCollector
                 }
             }
 
+            remainingSymbols.RemoveAll(s => resolvedThisProvider.Contains(s));
             sw.Stop();
             await UpdateDataSourceTelemetryAsync(
                 provider.ProviderName,
                 providerSuccesses > 0 ? DataSourceStatus.Connected : DataSourceStatus.Degraded,
                 sw.Elapsed.TotalMilliseconds,
                 providerSuccesses > 0 ? null : (lastError ?? "No quotes returned"),
-                $"[{DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes):HH:mm:ss}] [{correlationId}] Updated {providerSuccesses}/{trackedSymbols.Count} symbols",
+                $"[{DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes):HH:mm:ss}] [{correlationId}] Updated {providerSuccesses}/{attemptedCount} symbols",
                 ct);
 
-            if (providerSuccesses == trackedSymbols.Count)
+            if (remainingSymbols.Count == 0)
             {
-                break; // Primary provider succeeded for all tracked symbols
+                break; // All tracked symbols resolved
             }
         }
 
@@ -160,6 +164,43 @@ public class MarketDataCollector : IMarketDataCollector
         _logger.LogInformation("[{CorrelationId}] RefreshQuotesAsync finished: {UpdatedCount} quotes updated (dbWrite={DbWrite}).",
             correlationId, updatedCount, shouldWriteQuotesToDb);
         return quotes;
+    }
+
+    private async Task ApplyFetchedQuoteAsync(
+        List<MarketQuoteSnapshot> quotes,
+        MarketQuoteSnapshot fetched,
+        bool shouldWriteQuotesToDb,
+        string correlationId,
+        CancellationToken ct)
+    {
+        var sym = fetched.Symbol.ToUpperInvariant();
+        var existing = quotes.FirstOrDefault(q => q.Symbol == sym);
+        if (existing == null)
+        {
+            if (shouldWriteQuotesToDb) _db.MarketQuotes.Add(fetched);
+            quotes.Add(fetched);
+            existing = fetched;
+        }
+        else
+        {
+            existing.Ltp = fetched.Ltp;
+            existing.Open = fetched.Open > 0 ? fetched.Open : existing.Open;
+            if (fetched.High > 0) existing.High = fetched.High;
+            if (fetched.Low > 0) existing.Low = fetched.Low;
+            existing.PreviousClose = fetched.PreviousClose > 0 ? fetched.PreviousClose : existing.PreviousClose;
+            existing.ChangePercent = fetched.ChangePercent;
+            if (fetched.Volume > 0) existing.Volume = fetched.Volume;
+            if (fetched.Vwap > 0) existing.Vwap = fetched.Vwap;
+            if (fetched.TotalBuyQuantity > 0) existing.TotalBuyQuantity = fetched.TotalBuyQuantity;
+            if (fetched.TotalSellQuantity > 0) existing.TotalSellQuantity = fetched.TotalSellQuantity;
+            if (fetched.BidAskImbalance != 0) existing.BidAskImbalance = fetched.BidAskImbalance;
+            existing.Trend = fetched.Trend;
+            existing.UpdatedAtUtc = DateTime.UtcNow;
+        }
+
+        await _events.BroadcastQuoteAsync(existing, ct);
+        await _eventBus.PublishAsync(new MarketBusEvent(
+            MarketEventType.MarketTick, existing.Symbol, DateTime.UtcNow, correlationId, existing), ct);
     }
 
     public async Task<IReadOnlyList<MarketCandle>> GetOrFetchHistoricalCandlesAsync(string symbol, string timeframe = "5m", int count = 120, CancellationToken ct = default)
