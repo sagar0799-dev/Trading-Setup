@@ -33,6 +33,7 @@ class WeightedDecisionEngine:
         capital = float(payload.get("capital", 1_000_000.0))
         max_risk_per_trade_pct = float(payload.get("max_risk_per_trade_percent", 0.5))
         peer_context: List[Dict[str, Any]] = payload.get("peers", [])
+        learned_ctx: Dict[str, Any] = payload.get("learned_context") or {}
         ltp = float(quote["ltp"])
 
         # Execute domain agents
@@ -43,16 +44,38 @@ class WeightedDecisionEngine:
         news_score = self.news_agent.run(news)
         regime = self.regime_agent.run(candles, ind)
 
+        # Blend real learned breakout pattern statistics (RVOL, compression, historical win rate)
+        learned_rvol = float(learned_ctx.get("computed_rvol") or vol_meta.get("rvol", 1.0))
+        if learned_rvol > float(vol_meta.get("rvol", 1.0)):
+            vol_meta["rvol"] = round(learned_rvol, 2)
+            vol_score = round(float(np.clip(max(vol_score, 45.0 + min(38.0, learned_rvol * 14.0)), 15.0, 96.0)), 1)
+        if learned_ctx.get("volume_compression_detected") and learned_rvol >= 2.0:
+            vol_score = round(min(96.0, vol_score + 5.0), 1)
+            vol_meta["compression_breakout"] = True
+
+        learned_matches = int(learned_ctx.get("matched_memories_count") or 0)
+        learned_wr = max(
+            float(learned_ctx.get("historical_win_rate_percent") or 0.0),
+            float(learned_ctx.get("best_archetype_win_rate") or 0.0),
+        )
+        if learned_matches > 0 and learned_wr > 0.0:
+            hist_score = round(float(np.clip((hist_score * 0.45) + (learned_wr * 0.55), 0.0, 96.0)), 1)
+            arch_name = learned_ctx.get("best_archetype_name") or "Learned Breakout"
+            pattern_summary = f"{pattern_summary} | Matched '{arch_name}' ({learned_matches} memories, WR {learned_wr:.1f}%)"
+
         prev_close = float(quote.get("previous_close", ltp)) or ltp
         day_chg_pct = ((ltp - prev_close) / prev_close) * 100.0
         vwap = float(ind.get("vwap", ltp))
-        price_action_score = round(float(np.clip(55.0 + (6.0 if ltp > vwap else -6.0) + day_chg_pct * 10.0, 20.0, 95.0)), 1)
+        early_breakout = bool(learned_ctx.get("is_early_breakout_zone", False))
+        overextended = bool(learned_ctx.get("is_overextended", False))
+        pa_adjust = 8.0 if (early_breakout and bias == "BUY") else (-16.0 if overextended else 0.0)
+        price_action_score = round(float(np.clip(55.0 + (6.0 if ltp > vwap else -6.0) + day_chg_pct * 9.0 + pa_adjust, 20.0, 95.0)), 1)
         market_trend_score = 80.0 if regime == "Bull" else 38.0 if regime in ("Bear", "Crash") else 60.0
         sector_score = round(float(np.clip((news_score + market_trend_score) / 2.0, 25.0, 92.0)), 1)
 
         atr = float(ind.get("atr", ltp * 0.008)) or (ltp * 0.008)
         atr_pct = (atr / ltp) * 100.0
-        volatility_score = 78.0 if 0.3 <= atr_pct <= 1.8 else 48.0
+        volatility_score = 42.0 if overextended else (78.0 if 0.3 <= atr_pct <= 1.8 else 52.0)
 
         sl_dist = max(atr * 1.15, ltp * 0.006)
         tgt_dist = sl_dist * 2.2
@@ -91,7 +114,7 @@ class WeightedDecisionEngine:
         max_loss_inr = round(capital * (max_risk_per_trade_pct / 100.0), 2)
 
         # ---- Strict Decision Hierarchy (1..9) ----
-        cap_preserve_ok = regime != "Crash" and atr_pct <= 3.0
+        cap_preserve_ok = regime != "Crash" and atr_pct <= 3.0 and not overextended
         risk_ok = rr_ratio >= 1.8 and max_loss_inr <= capital * 0.01
         context_ok = regime in ("Bull", "Bear", "Sideways") and (
             (bias == "BUY" and regime != "Bear") or (bias == "SELL" and regime != "Bull") or bias == "NEUTRAL"

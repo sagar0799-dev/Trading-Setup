@@ -21,8 +21,10 @@ public sealed class TradingDefaultsOptions
     public int IstOffsetMinutes { get; set; } = 330;
     public int TradingLoopIntervalSeconds { get; set; } = 15;
     public int StartupDelaySeconds { get; set; } = 4;
-    public decimal TrailingStopActivationGainPercent { get; set; } = 0.5m;
-    public decimal TrailingStopDistancePercent { get; set; } = 0.6m;
+    public decimal TrailingStopActivationGainPercent { get; set; } = 1.0m;
+    public decimal TrailingStopDistancePercent { get; set; } = 0.7m;
+    public int SameSymbolCooldownMinutes { get; set; } = 45;
+    public int MaxTradesPerDay { get; set; } = 6;
 
     // Default risk & AI settings when initializing first DB record
     public decimal InitialCapital { get; set; } = 1_000_000m;
@@ -73,6 +75,9 @@ public sealed class ShoonyaProviderOptions : ProviderEndpointOptions
 public sealed class YahooFinanceOptions : ProviderEndpointOptions
 {
     public string ExchangeSuffix { get; set; } = ".NS";
+    public string ScreenerCookieUrl { get; set; } = "https://fc.yahoo.com";
+    public string ScreenerCrumbPath { get; set; } = "/v1/test/getcrumb";
+    public string ScreenerPath { get; set; } = "/v1/finance/screener?lang=en-IN&region=IN";
 }
 
 public sealed class GrowwProviderOptions : ProviderEndpointOptions

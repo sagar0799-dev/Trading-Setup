@@ -21,6 +21,8 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
     private readonly ISender _sender;
     private readonly TradingDefaultsOptions _defaults;
     private readonly MonitoringOptions _monitoringOpts;
+    private readonly MarketIntelligenceOptions _intelOpts;
+    private readonly IMarketIntelligenceEngine? _intelligence;
 
     public RunSymbolAnalysisCommandHandler(
         IAtosDbContext db,
@@ -31,7 +33,9 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
         IEventStreamPublisher events,
         ISender sender,
         IOptions<TradingDefaultsOptions> defaults,
-        IOptions<MonitoringOptions> monitoringOpts)
+        IOptions<MonitoringOptions> monitoringOpts,
+        IOptions<MarketIntelligenceOptions>? intelOpts = null,
+        IMarketIntelligenceEngine? intelligence = null)
     {
         _db = db;
         _collector = collector;
@@ -42,6 +46,8 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
         _sender = sender;
         _defaults = defaults.Value;
         _monitoringOpts = monitoringOpts.Value;
+        _intelOpts = intelOpts?.Value ?? new MarketIntelligenceOptions();
+        _intelligence = intelligence;
     }
 
     public async Task<TradeDecision> Handle(RunSymbolAnalysisCommand request, CancellationToken ct)
@@ -71,11 +77,13 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
             .ToListAsync(ct);
         var peers = peerQuotes.OrderByDescending(q => q.Score).Take(_defaults.PeerComparisonCount).ToList();
 
-        await _events.PublishAsync(EventCategory.Agent, EventSeverity.Info, "AIOrchestrator",
-            $"Analyzing {symbol}", $"Running 9-step Decision Hierarchy & 11-point trader checklist for {symbol} at LTP INR {quote.Ltp:N2}.",
-            symbol, new { quote.Ltp, quote.Volume, CandlesCount = candles.Count }, correlationId, ct);
+        var learnedContext = await BuildLearnedPatternContextAsync(symbol, quote, candles, ct);
 
-        var aiResult = await _aiClient.AnalyzeSymbolAsync(new AiAnalysisRequest(symbol, quote, candles, news, settings, peers), ct);
+        await _events.PublishAsync(EventCategory.Agent, EventSeverity.Info, "AIOrchestrator",
+            $"Analyzing {symbol}", $"Running 9-step Decision Hierarchy & learned breakout confluence for {symbol} at LTP INR {quote.Ltp:N2} (RVOL {learnedContext.ComputedRvol}x).",
+            symbol, new { quote.Ltp, quote.Volume, CandlesCount = candles.Count, learnedContext.ComputedRvol, learnedContext.BestArchetypeName }, correlationId, ct);
+
+        var aiResult = await _aiClient.AnalyzeSymbolAsync(new AiAnalysisRequest(symbol, quote, candles, news, settings, peers, learnedContext), ct);
 
         // Enforce strict confidence threshold -> NO TRADE if below threshold
         var effectiveDecision = aiResult.FinalScore >= settings.ConfidenceThreshold
@@ -182,6 +190,35 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
             && finalDecision != TradeDirection.NoTrade
             && riskResult.Allowed)
         {
+            // Prevent same-symbol re-entry churn and fee burn from excessive daily trade counts
+            if (request.IsAutonomous)
+            {
+                var cooldownCutoff = DateTime.UtcNow.AddMinutes(-Math.Max(0, _defaults.SameSymbolCooldownMinutes));
+                var recentlyClosed = await _db.TradeLedgers.AnyAsync(
+                    t => t.Symbol == symbol && t.SellTimeUtc >= cooldownCutoff, ct);
+                if (recentlyClosed)
+                {
+                    await _events.PublishAsync(EventCategory.Risk, EventSeverity.Info, "AntiChurnGuard",
+                        $"Cooldown Active: {symbol}",
+                        $"Skipped autonomous entry on {symbol}: closed a trade within the last {_defaults.SameSymbolCooldownMinutes} minutes.",
+                        symbol, correlationId: correlationId, ct: ct);
+                    return decision;
+                }
+
+                var istNow = DateTime.UtcNow.AddMinutes(_defaults.IstOffsetMinutes);
+                var istStartUtc = istNow.Date.AddMinutes(-_defaults.IstOffsetMinutes);
+                var tradesTodayCount = await _db.TradeOrders.CountAsync(
+                    o => o.CreatedAtUtc >= istStartUtc && o.Status == OrderStatus.Filled, ct);
+                if (_defaults.MaxTradesPerDay > 0 && tradesTodayCount >= _defaults.MaxTradesPerDay * 2)
+                {
+                    await _events.PublishAsync(EventCategory.Risk, EventSeverity.Warning, "AntiChurnGuard",
+                        $"Daily Trade Cap Reached ({_defaults.MaxTradesPerDay})",
+                        $"Skipped autonomous entry on {symbol}: max {_defaults.MaxTradesPerDay} round-trip trades/day reached to prevent fee drag.",
+                        symbol, correlationId: correlationId, ct: ct);
+                    return decision;
+                }
+            }
+
             await ExecuteOrderAsync(decision, settings, correlationId, ct);
         }
 
@@ -271,5 +308,85 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
             new { order.Id, order.BrokerOrderId, order.Status, order.Price },
             correlationId,
             ct);
+    }
+
+    private async Task<LearnedPatternContext> BuildLearnedPatternContextAsync(
+        string symbol,
+        MarketQuoteSnapshot quote,
+        IReadOnlyList<MarketCandle> candles,
+        CancellationToken ct)
+    {
+        var nonZeroVols = candles.Where(c => c.Volume > 0).Select(c => (double)c.Volume).ToList();
+        decimal rvol = 1.0m;
+        bool compressed = false;
+
+        if (nonZeroVols.Count >= 4)
+        {
+            var latestBarVol = nonZeroVols[^1];
+            var lookbackCount = Math.Min(Math.Max(2, _intelOpts.VolumeCompressionLookbackDays), nonZeroVols.Count - 1);
+            var priorSlice = nonZeroVols.Skip(Math.Max(0, nonZeroVols.Count - 1 - lookbackCount)).Take(lookbackCount).ToList();
+            var baselineAvg = nonZeroVols.Take(nonZeroVols.Count - 1).Average();
+            var priorAvg = priorSlice.Average();
+
+            rvol = priorAvg > 0 ? Math.Round((decimal)(latestBarVol / priorAvg), 2) : 1.0m;
+            if (quote.Volume > 0 && baselineAvg > 0)
+            {
+                var dayVsBaseline = Math.Round((decimal)(quote.Volume / (baselineAvg * 20.0)), 2);
+                if (dayVsBaseline > rvol) rvol = dayVsBaseline;
+            }
+            compressed = baselineAvg > 0 && ((decimal)(priorAvg / baselineAvg)) <= _intelOpts.VolumeCompressionRatioThreshold;
+        }
+
+        var gapPct = quote.PreviousClose > 0 ? ((quote.Open - quote.PreviousClose) / quote.PreviousClose) * 100m : 0m;
+        var candidateArchetype = compressed && rvol >= _intelOpts.BreakoutMinRvol
+            ? "Post-Compression Volume Breakout"
+            : gapPct >= _intelOpts.GapThresholdPercent && rvol >= 2.0m
+                ? "Gap-Up Catalyst Breakout"
+                : rvol >= _intelOpts.BreakoutMinRvol
+                    ? "High-RVOL Momentum Surge"
+                    : null;
+
+        var vwap = quote.Vwap > 0 ? quote.Vwap : quote.Ltp;
+        var isEarlyBreakout = quote.ChangePercent >= _intelOpts.EarlyBreakoutMinPercent
+            && quote.ChangePercent <= _intelOpts.EarlyBreakoutMaxPercent
+            && quote.Ltp >= vwap
+            && rvol >= _intelOpts.BreakoutMinRvol;
+        var isOverextended = quote.ChangePercent >= _intelOpts.MaxChaseMovePercent;
+
+        int matchedCount = 0;
+        decimal winRate = 0m;
+        decimal avgReturn = 0m;
+        if (_intelligence != null)
+        {
+            var similar = await _intelligence.SearchSimilarPatternsAsync(symbol, candidateArchetype, ct);
+            matchedCount = similar.FoundMatchesCount;
+            winRate = similar.WinRatePercent;
+            avgReturn = similar.AvgReturnPercent;
+        }
+
+        var validatedPatterns = (await _db.DiscoveredPatterns
+            .Where(p => p.Validated)
+            .ToListAsync(ct))
+            .OrderByDescending(p => p.ConfidenceScore)
+            .Take(10)
+            .ToList();
+
+        var matchedPattern = validatedPatterns.FirstOrDefault(p =>
+            !string.IsNullOrWhiteSpace(candidateArchetype)
+            && p.PatternName.Contains(candidateArchetype, StringComparison.OrdinalIgnoreCase))
+            ?? validatedPatterns.FirstOrDefault();
+
+        return new LearnedPatternContext(
+            matchedCount,
+            winRate,
+            avgReturn,
+            matchedPattern?.PatternName ?? candidateArchetype,
+            matchedPattern?.WinRatePercent ?? winRate,
+            matchedPattern?.ConfidenceScore ?? 0m,
+            rvol,
+            compressed,
+            isEarlyBreakout,
+            isOverextended
+        );
     }
 }

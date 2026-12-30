@@ -32,6 +32,7 @@ public class AtosDbContext : DbContext, IAtosDbContext, IDataProtectionKeyContex
     public DbSet<BackgroundServiceHealth> BackgroundServiceHealths => Set<BackgroundServiceHealth>();
     public DbSet<MarketMemoryRecord> MarketMemories => Set<MarketMemoryRecord>();
     public DbSet<DiscoveredPattern> DiscoveredPatterns => Set<DiscoveredPattern>();
+    public DbSet<DailyWinnerRecord> DailyWinners => Set<DailyWinnerRecord>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -183,6 +184,16 @@ public class AtosDbContext : DbContext, IAtosDbContext, IDataProtectionKeyContex
             e.Property(x => x.PatternName).HasMaxLength(200);
             e.Property(x => x.SectorFilter).HasMaxLength(64);
             e.HasIndex(x => x.PatternName).IsUnique();
+        });
+
+        modelBuilder.Entity<DailyWinnerRecord>(e =>
+        {
+            e.Property(x => x.TradingDate).HasMaxLength(20);
+            e.Property(x => x.Symbol).HasMaxLength(32);
+            e.Property(x => x.CompanyName).HasMaxLength(128);
+            e.Property(x => x.Sector).HasMaxLength(64);
+            e.HasIndex(x => new { x.TradingDate, x.Symbol }).IsUnique();
+            e.HasIndex(x => x.TradingDate);
         });
     }
 }

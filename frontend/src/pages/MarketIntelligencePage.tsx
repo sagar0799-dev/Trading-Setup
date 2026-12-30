@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Compass, Flame, Search, Sparkles } from 'lucide-react';
+import { Award, Compass, Flame, Search, Sparkles } from 'lucide-react';
 import { api } from '../services/api';
 import type {
+  DailyWinnersReport,
   DiscoveredPattern,
   MarketIntelligenceSnapshot,
   MarketMemoryRecord,
@@ -18,16 +19,25 @@ export function MarketIntelligencePage({ symbols }: { symbols: string[] }) {
   const [searchSymbol, setSearchSymbol] = useState(symbols[0] || 'RELIANCE');
   const [moverTab, setMoverTab] = useState<'gainers' | 'losers' | 'vol' | 'breakouts' | 'pct'>('gainers');
   const [discovering, setDiscovering] = useState(false);
+  const [learnSymbolInput, setLearnSymbolInput] = useState('ARROWGREEN');
+  const [learnCatalystInput, setLearnCatalystInput] = useState('');
+  const [learningStatus, setLearningStatus] = useState<string | null>(null);
+  const [learningBusy, setLearningBusy] = useState(false);
+  const [dailyWinners, setDailyWinners] = useState<DailyWinnersReport | null>(null);
+  const [selectedWinnerDate, setSelectedWinnerDate] = useState('');
+  const [analyzingWinners, setAnalyzingWinners] = useState(false);
 
-  const load = async () => {
-    const [snap, mem, pat] = await Promise.all([
+  const load = async (winnerDate = selectedWinnerDate) => {
+    const [snap, mem, pat, win] = await Promise.all([
       api.getIntelligenceSnapshot(),
       api.getMarketMemory(),
       api.getDiscoveredPatterns(),
+      api.getDailyWinners(winnerDate).catch(() => null),
     ]);
     setSnapshot(snap);
     setMemories(mem);
     setPatterns(pat);
+    if (win) setDailyWinners(win);
   };
 
   useEffect(() => {
@@ -47,6 +57,50 @@ export function MarketIntelligencePage({ symbols }: { symbols: string[] }) {
       setPatterns(updated);
     } finally {
       setDiscovering(false);
+    }
+  };
+
+  const handleLearnSymbol = async () => {
+    const sym = learnSymbolInput.trim().toUpperCase();
+    if (!sym) return;
+    setLearningBusy(true);
+    setLearningStatus(null);
+    try {
+      const res = await api.learnBreakoutSymbol(sym, learnCatalystInput.trim());
+      setLearningStatus(res.summary);
+      setSearchSymbol(sym);
+      await load();
+    } catch (err) {
+      setLearningStatus(err instanceof Error ? err.message : `Failed to learn breakouts for ${sym}`);
+    } finally {
+      setLearningBusy(false);
+    }
+  };
+
+  const handleLearnUniverse = async () => {
+    setLearningBusy(true);
+    setLearningStatus(null);
+    try {
+      const reports = await api.learnDiscoveryUniverse();
+      const totalNew = reports.reduce((acc, r) => acc + r.surgesLearnedCount, 0);
+      setLearningStatus(`Evaluated ${reports.length} NSE discovery stocks and learned ${totalNew} new breakout events.`);
+      await load();
+    } catch (err) {
+      setLearningStatus(err instanceof Error ? err.message : 'Discovery learning failed');
+    } finally {
+      setLearningBusy(false);
+    }
+  };
+
+  const handleAnalyzeDailyWinners = async () => {
+    setAnalyzingWinners(true);
+    try {
+      const report = await api.analyzeDailyWinners();
+      setDailyWinners(report);
+      setSelectedWinnerDate(report.tradingDate);
+      await load(report.tradingDate);
+    } finally {
+      setAnalyzingWinners(false);
     }
   };
 
@@ -94,6 +148,114 @@ export function MarketIntelligencePage({ symbols }: { symbols: string[] }) {
 
   return (
     <div className="space-y-4">
+      {/* Daily Top Return Winners & Winning Conditions */}
+      <Card>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Award className="h-5 w-5 text-emerald-400" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Daily Top Return Winners &amp; Why They Rallied ({dailyWinners?.tradingDate || 'Today'})
+              </h2>
+              <p className="text-xs text-slate-400">
+                {dailyWinners?.summary || 'Scans NSE gainers daily, extracts RVOL/compression/breakout/EMA/RSI/news conditions & feeds AI BUY scoring.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {dailyWinners && dailyWinners.availableDates.length > 0 && (
+              <select
+                value={selectedWinnerDate || dailyWinners.tradingDate}
+                onChange={(e) => {
+                  setSelectedWinnerDate(e.target.value);
+                  load(e.target.value).catch(() => {});
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              >
+                {dailyWinners.availableDates.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button size="sm" onClick={handleAnalyzeDailyWinners} disabled={analyzingWinners}>
+              {analyzingWinners ? 'Scanning NSE Gainers...' : 'Scan Daily Top Winners'}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          {dailyWinners && dailyWinners.topConditions.length > 0 && (
+            <div className="flex flex-wrap gap-2 rounded-lg border border-slate-800 bg-[#090d16] p-2.5">
+              <span className="font-semibold text-slate-300">Most Common Winning Conditions:</span>
+              {dailyWinners.topConditions.slice(0, 6).map((c) => (
+                <Badge key={c.condition} variant="success">
+                  {c.condition} • {c.sharePercent}% (Avg +{c.avgWinnerReturnPercent}%)
+                </Badge>
+              ))}
+            </div>
+          )}
+
+          {!dailyWinners || dailyWinners.winners.length === 0 ? (
+            <div className="rounded border border-dashed border-slate-800 p-4 text-center text-slate-400">
+              No daily top winners scanned yet. Click &quot;Scan Daily Top Winners&quot; (or wait for EOD market close processing) to inspect today&apos;s highest-return NSE stocks and their exact breakout conditions.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-800 text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-3">#</th>
+                    <th className="py-2 pr-3">Stock</th>
+                    <th className="py-2 pr-3">Return %</th>
+                    <th className="py-2 pr-3">Price (₹)</th>
+                    <th className="py-2 pr-3">RVOL</th>
+                    <th className="py-2 pr-3">Compression</th>
+                    <th className="py-2 pr-3">Winning Conditions</th>
+                    <th className="py-2">T+1</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {dailyWinners.winners.map((w) => (
+                    <tr key={w.id}>
+                      <td className="py-2 pr-3 font-mono text-slate-400">{w.rank}</td>
+                      <td className="py-2 pr-3">
+                        <div className="font-bold text-slate-100">{w.symbol}</div>
+                        <div className="text-[10px] text-slate-400">{w.companyName}</div>
+                      </td>
+                      <td className="py-2 pr-3 font-mono font-bold text-emerald-400">+{w.returnPercent.toFixed(2)}%</td>
+                      <td className="py-2 pr-3 font-mono">₹{w.closePrice.toFixed(2)}</td>
+                      <td className="py-2 pr-3 font-mono text-sky-400">{w.relativeVolume}x</td>
+                      <td className="py-2 pr-3 font-mono text-slate-300">{w.volumeCompressionRatio}x</td>
+                      <td className="py-2 pr-3">
+                        <div className="flex flex-wrap gap-1">
+                          {w.winningConditionsCsv.split(',').map((tag) => (
+                            <Badge key={tag.trim()} variant="info">
+                              {tag.trim()}
+                            </Badge>
+                          ))}
+                        </div>
+                        <div className="mt-1 text-[10px] text-slate-400">{w.rootCauseAnalysis}</div>
+                      </td>
+                      <td className="py-2 font-mono">
+                        {w.nextDayReturnPercent == null ? (
+                          <span className="text-slate-500">Pending</span>
+                        ) : (
+                          <span className={w.nextDayReturnPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                            {w.nextDayReturnPercent >= 0 ? '+' : ''}
+                            {w.nextDayReturnPercent.toFixed(2)}%
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Market Breadth & Sector Rotation */}
       {snapshot && (
         <Card>
@@ -161,6 +323,42 @@ export function MarketIntelligencePage({ symbols }: { symbols: string[] }) {
       )}
 
       {/* Pattern Discovery Engine & Similar Pattern Search */}
+      <Card>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100">Self-Learning Breakout Strategy Engine</h3>
+            <p className="text-xs text-slate-400">
+              Ingest real surges (e.g. ARROWGREEN, UJINPHARMA) to learn RVOL compression, catalysts &amp; T+1 outcomes for autonomous buying
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={learnSymbolInput}
+              onChange={(e) => setLearnSymbolInput(e.target.value.toUpperCase())}
+              placeholder="NSE Symbol (e.g. ARROWGREEN)"
+              className="w-40 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            />
+            <input
+              type="text"
+              value={learnCatalystInput}
+              onChange={(e) => setLearnCatalystInput(e.target.value)}
+              placeholder="Optional catalyst note (e.g. Patent / Board Meet)"
+              className="w-56 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            />
+            <Button size="sm" onClick={handleLearnSymbol} disabled={learningBusy}>
+              {learningBusy ? 'Learning...' : 'Learn Stock'}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={handleLearnUniverse} disabled={learningBusy}>
+              Learn All Discovery Movers
+            </Button>
+          </div>
+        </CardHeader>
+        {learningStatus && (
+          <CardContent className="pt-0 text-xs text-emerald-400">{learningStatus}</CardContent>
+        )}
+      </Card>
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader className="flex items-center justify-between">

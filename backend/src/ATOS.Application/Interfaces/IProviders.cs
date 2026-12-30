@@ -56,6 +56,23 @@ public interface IMarketDataProvider
 }
 
 /// <summary>
+/// Discovers live market-wide top gainers / high-return NSE stocks dynamically without relying solely on a static list.
+/// </summary>
+public interface IMarketMoverDiscoveryProvider
+{
+    string ProviderName { get; }
+    bool IsEnabled { get; }
+
+    Task<IReadOnlyList<(MarketQuoteSnapshot Quote, string CompanyName)>> FetchTopNseGainersAsync(
+        int count,
+        decimal minChangePercent,
+        long minVolume,
+        decimal minPriceInr,
+        string correlationId,
+        CancellationToken ct = default);
+}
+
+/// <summary>
 /// Abstraction for financial news & corporate announcement providers (NewsAPI, GNews, NSE Announcements).
 /// </summary>
 public interface INewsProvider

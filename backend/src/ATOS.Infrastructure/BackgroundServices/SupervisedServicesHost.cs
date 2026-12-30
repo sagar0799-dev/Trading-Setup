@@ -26,6 +26,7 @@ public sealed class SupervisedServicesHost : BackgroundService
     private readonly TradingDefaultsOptions _defaults;
     private readonly ILiveRuntimeCache _runtimeCache;
     private readonly ILogger<SupervisedServicesHost> _logger;
+    private DateTime _lastMarketWideDiscoveryUtc = DateTime.MinValue;
 
     public static readonly string[] ServiceNames =
     {
@@ -175,9 +176,15 @@ public sealed class SupervisedServicesHost : BackgroundService
                 break;
 
             case "Market Scanner":
+                var intel = scope.ServiceProvider.GetRequiredService<IMarketIntelligenceEngine>();
                 if (!_monitoringOpts.KeepLiveTelemetryInMemory || _runtimeCache.GetQuoteCount() == 0)
                 {
-                    await scope.ServiceProvider.GetRequiredService<IMarketIntelligenceEngine>().GetSnapshotAsync(ct);
+                    await intel.GetSnapshotAsync(ct);
+                }
+                if ((DateTime.UtcNow - _lastMarketWideDiscoveryUtc).TotalMinutes >= Math.Max(5, _intelOpts.MarketWideDiscoveryIntervalMinutes))
+                {
+                    _lastMarketWideDiscoveryUtc = DateTime.UtcNow;
+                    await intel.AnalyzeDailyTopGainersAsync(ct);
                 }
                 break;
 
@@ -259,12 +266,12 @@ public sealed class SupervisedServicesHost : BackgroundService
                         $"Trailing SL raised to INR {pos.TrailingStop:N2} (LTP: INR {q.Ltp:N2}).", pos.Symbol, ct: ct);
                 }
 
-                if (q.Ltp >= pos.TargetPrice)
+                if (q.Ltp >= pos.TargetPrice && pos.TargetPrice > 0)
                 {
                     dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Target Hit"), ct);
                 }
-                else if (q.Ltp <= pos.TrailingStop || q.Ltp <= pos.StopLoss)
+                else if ((pos.TrailingStop > 0 && q.Ltp <= pos.TrailingStop) || (pos.StopLoss > 0 && q.Ltp <= pos.StopLoss))
                 {
                     dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Stop Loss / Trailing Stop Hit"), ct);
@@ -272,12 +279,12 @@ public sealed class SupervisedServicesHost : BackgroundService
             }
             else
             {
-                if (q.Ltp <= pos.TargetPrice)
+                if (q.Ltp <= pos.TargetPrice && pos.TargetPrice > 0)
                 {
                     dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Target Hit"), ct);
                 }
-                else if (q.Ltp >= pos.TrailingStop || q.Ltp >= pos.StopLoss)
+                else if ((pos.TrailingStop > 0 && q.Ltp >= pos.TrailingStop) || (pos.StopLoss > 0 && q.Ltp >= pos.StopLoss))
                 {
                     dbMutationRequired = true;
                     await mediator.Send(new ClosePositionCommand(pos.Id, q.Ltp, "Stop Loss / Trailing Stop Hit"), ct);
@@ -370,6 +377,14 @@ public sealed class SupervisedServicesHost : BackgroundService
             .Select(s => s.ToUpperInvariant())
             .Distinct()
             .ToList();
+
+        if (_intelOpts.AutoPromoteMoversToWatchlist && !string.IsNullOrWhiteSpace(_intelOpts.DiscoveryUniverseCsv))
+        {
+            var discoverySyms = _intelOpts.DiscoveryUniverseCsv
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(s => s.ToUpperInvariant());
+            tracked = tracked.Concat(discoverySyms).Distinct().ToList();
+        }
 
         var orderedSymbols = openSymbols
             .Concat(tracked.Where(s => !openSymbols.Contains(s))

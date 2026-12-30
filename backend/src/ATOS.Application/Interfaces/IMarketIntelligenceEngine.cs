@@ -54,10 +54,39 @@ public sealed record SimilarPatternSearchResultDto(
     IReadOnlyList<MarketMemoryRecord> MatchingEvents
 );
 
+public sealed record BreakoutLearningReportDto(
+    string Symbol,
+    int CandlesEvaluated,
+    int SurgesLearnedCount,
+    int OutcomesUpdatedCount,
+    IReadOnlyList<MarketMemoryRecord> LearnedEvents,
+    IReadOnlyList<DiscoveredPattern> TopPatterns,
+    string Summary
+);
+
+public sealed record WinningConditionStatDto(
+    string Condition,
+    int Occurrences,
+    decimal SharePercent,
+    decimal AvgWinnerReturnPercent
+);
+
+public sealed record DailyWinnersReportDto(
+    string TradingDate,
+    IReadOnlyList<string> AvailableDates,
+    IReadOnlyList<DailyWinnerRecord> Winners,
+    IReadOnlyList<WinningConditionStatDto> TopConditions,
+    string Summary
+);
+
 public interface IMarketIntelligenceEngine
 {
     Task<MarketIntelligenceSnapshotDto> GetSnapshotAsync(CancellationToken ct = default);
     Task<MarketMemoryRecord?> EvaluateQuoteMoveAsync(MarketQuoteSnapshot quote, string correlationId, CancellationToken ct = default);
+    Task<BreakoutLearningReportDto> LearnFromSymbolBreakoutsAsync(string symbol, string? catalystHint = null, CancellationToken ct = default);
+    Task<IReadOnlyList<BreakoutLearningReportDto>> LearnFromDiscoveryUniverseAsync(CancellationToken ct = default);
+    Task<DailyWinnersReportDto> AnalyzeDailyTopGainersAsync(CancellationToken ct = default);
+    Task<DailyWinnersReportDto> GetDailyWinnersAsync(string? tradingDate = null, CancellationToken ct = default);
     Task<IReadOnlyList<DiscoveredPattern>> RunPatternDiscoveryAsync(CancellationToken ct = default);
     Task<SimilarPatternSearchResultDto> SearchSimilarPatternsAsync(string symbol, string? moveCategory = null, CancellationToken ct = default);
 }

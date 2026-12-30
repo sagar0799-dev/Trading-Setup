@@ -74,7 +74,20 @@ public class AiServiceClient : IAiServiceClient
                     symbol = p.Symbol,
                     score = p.Score,
                     trend = p.Trend
-                })
+                }),
+                learned_context = request.LearnedContext == null ? null : new
+                {
+                    matched_memories_count = request.LearnedContext.MatchedMemoriesCount,
+                    historical_win_rate_percent = request.LearnedContext.HistoricalWinRatePercent,
+                    avg_historical_return_percent = request.LearnedContext.AvgHistoricalReturnPercent,
+                    best_archetype_name = request.LearnedContext.BestArchetypeName,
+                    best_archetype_win_rate = request.LearnedContext.BestArchetypeWinRate,
+                    archetype_confidence = request.LearnedContext.ArchetypeConfidence,
+                    computed_rvol = request.LearnedContext.ComputedRvol,
+                    volume_compression_detected = request.LearnedContext.VolumeCompressionDetected,
+                    is_early_breakout_zone = request.LearnedContext.IsEarlyBreakoutZone,
+                    is_overextended = request.LearnedContext.IsOverextended
+                }
             };
 
             var jsonBody = JsonSerializer.Serialize(payload);
@@ -204,55 +217,149 @@ public class AiServiceClient : IAiServiceClient
     {
         var ltp = request.Quote.Ltp;
         var vwap = request.Quote.Vwap > 0 ? request.Quote.Vwap : ltp;
-        var bullishBias = ltp >= vwap && request.Quote.BidAskImbalance >= 0;
-        var bearishBias = ltp < vwap && request.Quote.BidAskImbalance < 0 && request.Quote.ChangePercent < 0;
-        var tech = bullishBias ? 78m : bearishBias ? 76m : 52m;
+        var lc = request.LearnedContext;
+        var rvol = lc?.ComputedRvol ?? 1.0m;
+
+        // Compute real multi-bar technical indicators (EMA20, EMA50, RSI14, ATR) instead of single-tick VWAP guess
+        var orderedCandles = request.Candles.OrderBy(c => c.TimestampUtc).ToList();
+        var closes = orderedCandles.Select(c => c.Close).Where(c => c > 0).ToList();
+        var ema20 = closes.Count >= 5 ? ComputeEma(closes, 20) : ltp;
+        var ema50 = closes.Count >= 10 ? ComputeEma(closes, 50) : ema20;
+        var rsi = closes.Count >= 5 ? ComputeRsi(closes, 14) : 50m;
+        var atr = orderedCandles.Count >= 5
+            ? orderedCandles.TakeLast(14).Average(c => Math.Max(0.01m, c.High - c.Low))
+            : ltp * 0.011m;
+
+        var strongUpMove = request.Quote.ChangePercent >= 0.4m || request.Quote.BidAskImbalance >= 10m;
+        var strongDownMove = request.Quote.ChangePercent <= -0.4m || request.Quote.BidAskImbalance <= -10m;
+
+        var bullishBias = ltp >= vwap && ltp > ema20 && ema20 >= ema50 * 0.999m && rsi >= 50m && rsi <= 85m && strongUpMove;
+        var bearishBias = ltp < vwap && ltp < ema20 && ema20 <= ema50 * 1.001m && rsi <= 48m && strongDownMove;
+
+        decimal tech = 50m;
+        if (bullishBias)
+        {
+            tech = 72m + (ema20 > ema50 ? 6m : 0m) + (rsi is >= 54m and <= 70m ? 6m : 0m) + (request.Quote.ChangePercent >= 1.5m ? 4m : 0m);
+        }
+        else if (bearishBias)
+        {
+            tech = 72m + (ema20 < ema50 ? 6m : 0m) + (rsi is >= 28m and <= 46m ? 6m : 0m) + (request.Quote.ChangePercent <= -1.5m ? 4m : 0m);
+        }
+        tech = Math.Clamp(tech, 20m, 95m);
+
+        var earlyBreakoutBonus = (lc?.IsEarlyBreakoutZone == true && bullishBias) ? 10m : 0m;
+        var overextendedPenalty = (lc?.IsOverextended == true) ? 18m : 0m;
         var priceAction = bearishBias
-            ? Math.Clamp(55m + Math.Abs(request.Quote.ChangePercent) * 12m, 25m, 95m)
-            : Math.Clamp(55m + request.Quote.ChangePercent * 12m, 25m, 95m);
-        var volScore = request.Quote.Volume > 500000 ? 82m : 58m;
+            ? Math.Clamp(55m + Math.Abs(request.Quote.ChangePercent) * 10m, 25m, 95m)
+            : bullishBias
+                ? Math.Clamp(55m + request.Quote.ChangePercent * 10m + earlyBreakoutBonus - overextendedPenalty, 25m, 95m)
+                : 50m;
+
+        // Score strictly by real RVOL (never reward dead sideways volume just because shares > 500k)
+        var strongDirectionalImpulse = Math.Abs(request.Quote.ChangePercent) >= 1.5m || Math.Abs(request.Quote.BidAskImbalance) >= 15m;
+        var rvolScore = rvol >= 3.0m ? 92m
+            : rvol >= 2.0m ? 84m
+            : rvol >= 1.35m ? 75m
+            : rvol >= 1.05m ? 66m
+            : (strongDirectionalImpulse && rvol >= 0.95m && request.Quote.Volume >= 500000 ? 66m : 44m);
+        if (lc?.VolumeCompressionDetected == true && rvol >= 2.0m)
+        {
+            rvolScore = Math.Min(96m, rvolScore + 5m);
+        }
+        var volScore = rvolScore;
+
+        // When broker L2 depth is unavailable (e.g. Yahoo Finance feed), infer buying/selling pressure from OHLCV Candle Location Value (CLV)
+        var hasOrderBookDepth = request.Quote.TotalBuyQuantity > 0 || request.Quote.TotalSellQuantity > 0 || request.Quote.BidAskImbalance != 0m;
+        decimal inferredImbalance = request.Quote.BidAskImbalance;
+        if (!hasOrderBookDepth && request.Quote.High > request.Quote.Low)
+        {
+            var clv = ((ltp - request.Quote.Low) - (request.Quote.High - ltp)) / (request.Quote.High - request.Quote.Low); // -1..+1
+            inferredImbalance = Math.Round(clv * 25m, 1);
+        }
+
         var flowScore = bearishBias
-            ? Math.Clamp(50m + Math.Abs(request.Quote.BidAskImbalance) * 1.4m, 20m, 95m)
-            : Math.Clamp(50m + request.Quote.BidAskImbalance * 1.4m, 20m, 95m);
-        var candleCount = request.Candles.Count;
+            ? Math.Clamp(50m + Math.Abs(Math.Min(0m, inferredImbalance)) * 1.4m, 20m, 95m)
+            : bullishBias
+                ? Math.Clamp(50m + Math.Max(0m, inferredImbalance) * 1.4m, 20m, 95m)
+                : 50m;
+        var candleCount = orderedCandles.Count;
         var hasHistory = candleCount >= 10;
         var alignedBars = 0;
         for (int i = 1; i < candleCount; i++)
         {
             if (bearishBias)
             {
-                if (request.Candles[i].Close < request.Candles[i - 1].Close) alignedBars++;
+                if (orderedCandles[i].Close < orderedCandles[i - 1].Close) alignedBars++;
             }
             else
             {
-                if (request.Candles[i].Close > request.Candles[i - 1].Close) alignedBars++;
+                if (orderedCandles[i].Close > orderedCandles[i - 1].Close) alignedBars++;
             }
         }
         var empiricalWr = hasHistory ? Math.Round((decimal)alignedBars / (candleCount - 1) * 100m, 1) : 0m;
-        var histScore = hasHistory ? empiricalWr : 0m;
-        var patternSummary = hasHistory
-            ? $"Evaluated {candleCount - 1} historical bars | Aligned Bars: {empiricalWr}% | Empirical Score: {histScore}%"
+        var learnedWr = lc != null && lc.MatchedMemoriesCount > 0 ? Math.Max(lc.HistoricalWinRatePercent, lc.BestArchetypeWinRate) : 0m;
+        var histScore = learnedWr > 0m
+            ? Math.Round(Math.Clamp((empiricalWr * 0.4m) + (learnedWr * 0.6m), 0m, 96m), 1)
+            : (hasHistory ? empiricalWr : 0m);
+
+        var archetypeNote = lc?.BestArchetypeName != null
+            ? $" | Learned Strategy: {lc.BestArchetypeName} (WR {lc.BestArchetypeWinRate}%, {lc.MatchedMemoriesCount} memories, RVOL {rvol}x)"
+            : string.Empty;
+        var chaseNote = lc?.IsOverextended == true
+            ? " | CHASE GUARD: Extended intraday (>9.5%), wait for VWAP pullback"
+            : lc?.IsEarlyBreakoutZone == true
+                ? " | EARLY BREAKOUT IGNITION"
+                : string.Empty;
+
+        var patternSummary = (hasHistory || learnedWr > 0m)
+            ? $"Evaluated {Math.Max(0, candleCount - 1)} bars (Empirical {empiricalWr}%){archetypeNote}{chaseNote} | Score: {histScore}%"
             : "No Matching Historical Pattern Found (insufficient historical bars)";
 
-        var newsAvg = request.News.Count > 0 ? request.News.Average(n => n.SentimentScore) : 0m;
-        var newsScore = request.News.Count > 0 ? Math.Clamp(50m + (bearishBias ? -newsAvg : newsAvg) * 40m, 15m, 95m) : 50m;
-        var trendScore = (bullishBias || bearishBias) ? 74m : 50m;
-        var sectorScore = 50m;
-        var volRegimeScore = 50m;
-        var rrScore = 80m;
-        var aiConf = Math.Round((tech + volScore + flowScore + histScore) / 4m, 1);
+        var hasNews = request.News.Count > 0;
+        var newsAvg = hasNews ? request.News.Average(n => n.SentimentScore) : 0m;
+        var newsScore = hasNews ? Math.Clamp(50m + (bearishBias ? -newsAvg : newsAvg) * 40m, 15m, 95m) : 50m;
+        var trendScore = bullishBias ? 82m : bearishBias ? 80m : 48m;
+        var peerBullRatio = request.Peers != null && request.Peers.Count > 0
+            ? (decimal)request.Peers.Count(p => p.Trend.Equals("Bullish", StringComparison.OrdinalIgnoreCase)) / request.Peers.Count
+            : 0.5m;
+        var sectorScore = bullishBias
+            ? Math.Round(70m + peerBullRatio * 18m, 1)
+            : bearishBias
+                ? Math.Round(70m + (1m - peerBullRatio) * 18m, 1)
+                : 48m;
+        var atrPct = ltp > 0 ? (atr / ltp) * 100m : 1.0m;
+        var volRegimeScore = lc?.IsOverextended == true
+            ? 35m
+            : (bullishBias || bearishBias) && atrPct >= 0.2m && atrPct <= 3.5m
+                ? 78m
+                : 48m;
+        var rrScore = 84m;
+        var aiConf = Math.Round((tech + priceAction + volScore + flowScore + histScore) / 5m, 1);
 
+        // Omit unconfigured News feed weight so missing NewsAPI/GNews keys don't pull valid breakouts below 72-75%
+        var newsWeight = hasNews ? 0.10m : 0.00m;
+        var weightSum = 0.15m + 0.15m + 0.15m + 0.10m + 0.10m + newsWeight + 0.10m + 0.05m + 0.05m + 0.05m + 0.10m;
         var finalScore = Math.Round(
             (tech * 0.15m + priceAction * 0.15m + volScore * 0.15m + flowScore * 0.10m +
-             histScore * 0.10m + newsScore * 0.10m + trendScore * 0.10m + sectorScore * 0.05m +
-             volRegimeScore * 0.05m + rrScore * 0.05m + aiConf * 0.10m) / 1.10m, 1);
+             histScore * 0.10m + newsScore * newsWeight + trendScore * 0.10m + sectorScore * 0.05m +
+             volRegimeScore * 0.05m + rrScore * 0.05m + aiConf * 0.10m) / weightSum, 1);
 
-        var dir = finalScore >= request.Settings.ConfidenceThreshold
+        var criticalGatesPass = (bullishBias || bearishBias)
+            && tech >= 68m
+            && volScore >= 62m
+            && histScore >= 52m
+            && lc?.IsOverextended != true
+            && finalScore >= request.Settings.ConfidenceThreshold;
+
+        var dir = criticalGatesPass
             ? (bullishBias ? TradeDirection.Buy : TradeDirection.Sell)
             : TradeDirection.NoTrade;
 
-        var sl = dir == TradeDirection.Sell ? Math.Round(ltp * 1.008m, 2) : Math.Round(ltp * 0.992m, 2);
-        var tgt = dir == TradeDirection.Sell ? Math.Round(ltp * 0.982m, 2) : Math.Round(ltp * 1.018m, 2);
+        // Volatility-adaptive SL (>= 1.1% breathing room past normal intraday noise) and >= 2.2x target to clear fees cleanly
+        var slDist = Math.Round(Math.Max(atr * 1.5m, ltp * 0.011m), 2);
+        var tgtDist = Math.Round(slDist * 2.2m, 2);
+        var sl = dir == TradeDirection.Sell ? Math.Round(ltp + slDist, 2) : Math.Round(ltp - slDist, 2);
+        var tgt = dir == TradeDirection.Sell ? Math.Round(ltp - tgtDist, 2) : Math.Round(ltp + tgtDist, 2);
         var regime = bullishBias ? MarketRegime.Bull : bearishBias ? MarketRegime.Bear : MarketRegime.Sideways;
 
         var hierarchyJson = JsonSerializer.Serialize(new[]
@@ -304,14 +411,44 @@ public class AiServiceClient : IAiServiceClient
             sectorScore, volRegimeScore, rrScore, aiConf, finalScore, dir,
             regime,
             ltp, sl, tgt,
-            $"Quantitative evaluation for {request.Symbol}: LTP INR {ltp:N2} vs VWAP INR {vwap:N2}, OrderFlow Imbalance {request.Quote.BidAskImbalance:N1}%, Final Weighted Score {finalScore:N1}%.",
-            JsonSerializer.Serialize(new { ema20 = ltp * 0.996m, ema50 = ltp * 0.991m, rsi = bullishBias ? 61.4 : 46.2, vwap, atr = ltp * 0.008m }),
+            $"Quantitative evaluation for {request.Symbol}: LTP INR {ltp:N2} vs VWAP INR {vwap:N2}, EMA20 {ema20:N2}, RSI {rsi:F1}, RVOL {rvol}x, Final Weighted Score {finalScore:N1}%.",
+            JsonSerializer.Serialize(new { ema20, ema50, rsi = Math.Round(rsi, 1), vwap, atr = Math.Round(atr, 2), rvol }),
             patternSummary,
             new Dictionary<string, double>(),
             hierarchyJson,
             checklistJson,
             rationaleJson
         );
+    }
+
+    private static decimal ComputeEma(IReadOnlyList<decimal> values, int period)
+    {
+        if (values.Count == 0) return 0m;
+        var k = 2m / (period + 1);
+        var ema = values[0];
+        for (var i = 1; i < values.Count; i++)
+        {
+            ema = (values[i] * k) + (ema * (1m - k));
+        }
+        return Math.Round(ema, 2);
+    }
+
+    private static decimal ComputeRsi(IReadOnlyList<decimal> closes, int period = 14)
+    {
+        if (closes.Count < 2) return 50m;
+        var start = Math.Max(1, closes.Count - period);
+        decimal gainSum = 0m, lossSum = 0m;
+        var count = 0;
+        for (var i = start; i < closes.Count; i++)
+        {
+            var diff = closes[i] - closes[i - 1];
+            if (diff > 0) gainSum += diff;
+            else lossSum += Math.Abs(diff);
+            count++;
+        }
+        if (count == 0 || lossSum == 0m) return gainSum > 0m ? 80m : 50m;
+        var rs = (gainSum / count) / (lossSum / count);
+        return Math.Round(100m - (100m / (1m + rs)), 1);
     }
 
     private static BacktestResultDto RunFallbackBacktest(BacktestRequestDto req, IReadOnlyList<Domain.Entities.MarketCandle> candles)

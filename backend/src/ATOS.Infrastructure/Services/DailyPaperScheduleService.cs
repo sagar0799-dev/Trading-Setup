@@ -134,6 +134,24 @@ public sealed class DailyPaperScheduleService
             return;
         }
 
+        // Auto square-off any stale carried-over positions from prior trading days so old slots never stay jammed
+        var stalePositions = (await _db.Positions.Where(p => p.IsOpen).ToListAsync(ct))
+            .Where(p => !string.Equals(
+                p.OpenedAtUtc.AddMinutes(_defaults.IstOffsetMinutes).ToString("yyyy-MM-dd"),
+                todayStr,
+                StringComparison.Ordinal))
+            .ToList();
+        if (stalePositions.Count > 0)
+        {
+            var liveQuotes = _runtimeCache?.GetQuotesSnapshot();
+            var quotes = liveQuotes is { Count: > 0 } ? liveQuotes : await _db.MarketQuotes.AsNoTracking().ToListAsync(ct);
+            foreach (var pos in stalePositions)
+            {
+                var exitLtp = quotes.FirstOrDefault(q => q.Symbol == pos.Symbol)?.Ltp ?? pos.CurrentPrice;
+                await _mediator.Send(new ClosePositionCommand(pos.Id, exitLtp, "Stale Multi-Day Intraday Auto Square-Off"), ct);
+            }
+        }
+
         // Phase 2: Market-Day Paper Session (10:00 - 15:00 IST)
         if (timeOfDay < endIst)
         {
@@ -236,7 +254,7 @@ public sealed class DailyPaperScheduleService
             }
         }
 
-        await _intelligence.RunPatternDiscoveryAsync(ct);
+        await _intelligence.LearnFromDiscoveryUniverseAsync(ct);
 
         settings.LastPreMarketPrepDateIst = todayStr;
         settings.UpdatedAtUtc = utcNow;

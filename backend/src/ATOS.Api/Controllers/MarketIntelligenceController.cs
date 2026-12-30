@@ -55,6 +55,22 @@ public class MarketIntelligenceController : ControllerBase
     public async Task<IActionResult> DiscoverPatterns(CancellationToken ct) =>
         Ok(await _intel.RunPatternDiscoveryAsync(ct));
 
+    [HttpPost("learn/{symbol}")]
+    public async Task<IActionResult> LearnFromSymbolBreakouts(string symbol, [FromQuery] string? catalyst = null, CancellationToken ct = default) =>
+        Ok(await _intel.LearnFromSymbolBreakoutsAsync(symbol, catalyst, ct));
+
+    [HttpPost("learn-universe")]
+    public async Task<IActionResult> LearnFromDiscoveryUniverse(CancellationToken ct = default) =>
+        Ok(await _intel.LearnFromDiscoveryUniverseAsync(ct));
+
+    [HttpGet("daily-winners")]
+    public async Task<IActionResult> GetDailyWinners([FromQuery] string? date = null, CancellationToken ct = default) =>
+        Ok(await _intel.GetDailyWinnersAsync(date, ct));
+
+    [HttpPost("analyze-daily-winners")]
+    public async Task<IActionResult> AnalyzeDailyWinners(CancellationToken ct = default) =>
+        Ok(await _intel.AnalyzeDailyTopGainersAsync(ct));
+
     [HttpGet("similar/{symbol}")]
     public async Task<IActionResult> SearchSimilar(string symbol, [FromQuery] string? category = null, CancellationToken ct = default) =>
         Ok(await _intel.SearchSimilarPatternsAsync(symbol, category, ct));

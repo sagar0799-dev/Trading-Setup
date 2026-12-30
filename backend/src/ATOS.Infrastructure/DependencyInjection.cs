@@ -50,6 +50,12 @@ public static class DependencyInjection
         });
 
         services.AddHttpClient();
+        services.AddHttpClient("YahooScreener")
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                UseCookies = true,
+                AllowAutoRedirect = true
+            });
         services.AddDataProtection()
             .SetApplicationName("ATOS-Trading-OS")
             .PersistKeysToDbContext<AtosDbContext>();
@@ -63,6 +69,7 @@ public static class DependencyInjection
         // Real Market Data Providers (Open/Closed Principle: add new providers here without modifying MarketDataCollector)
         services.AddScoped<IMarketDataProvider, GrowwDataProvider>();
         services.AddScoped<IMarketDataProvider, YahooFinanceDataProvider>();
+        services.AddScoped<IMarketMoverDiscoveryProvider, YahooFinanceDataProvider>();
         services.AddScoped<IMarketDataProvider, NseIndiaDataProvider>();
         services.AddScoped<IMarketDataProvider, TejHqDataProvider>();
 

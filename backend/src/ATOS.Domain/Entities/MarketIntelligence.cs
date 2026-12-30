@@ -47,3 +47,30 @@ public class DiscoveredPattern : BaseEntity
     public bool Validated { get; set; } = true;
     public DateTime DiscoveredAtUtc { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>
+/// Daily record of the top-returning NSE stocks and the exact quantitative/news conditions explaining why they rallied.
+/// </summary>
+public class DailyWinnerRecord : BaseEntity
+{
+    public string TradingDate { get; set; } = string.Empty;
+    public int Rank { get; set; }
+    public string Symbol { get; set; } = string.Empty;
+    public string CompanyName { get; set; } = string.Empty;
+    public string Sector { get; set; } = "Diversified";
+    public decimal ClosePrice { get; set; }
+    public decimal PreviousClose { get; set; }
+    public decimal ReturnPercent { get; set; }
+    public long Volume { get; set; }
+    public decimal RelativeVolume { get; set; }
+    public decimal GapUpPercent { get; set; }
+    public decimal VolumeCompressionRatio { get; set; }
+    public bool IsRangeBreakout { get; set; }
+    public bool HeldAboveEma20 { get; set; }
+    public decimal Rsi14 { get; set; }
+    public string WinningConditionsCsv { get; set; } = string.Empty;
+    public string RootCauseAnalysis { get; set; } = string.Empty;
+    public string CatalystSummary { get; set; } = string.Empty;
+    public decimal? NextDayReturnPercent { get; set; }
+    public DateTime AnalyzedAtUtc { get; set; } = DateTime.UtcNow;
+}

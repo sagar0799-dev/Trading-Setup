@@ -22,6 +22,7 @@ public interface IAtosDbContext
     DbSet<BackgroundServiceHealth> BackgroundServiceHealths { get; }
     DbSet<MarketMemoryRecord> MarketMemories { get; }
     DbSet<DiscoveredPattern> DiscoveredPatterns { get; }
+    DbSet<DailyWinnerRecord> DailyWinners { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

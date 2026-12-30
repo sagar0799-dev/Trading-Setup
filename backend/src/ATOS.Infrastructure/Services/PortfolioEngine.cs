@@ -419,6 +419,8 @@ public sealed class PortfolioEngine : IPortfolioEngine
         {
             await _collector.GetOrFetchHistoricalCandlesAsync(q.Symbol, _defaults.DefaultTimeframe, _defaults.DefaultCandleLookbackCount, ct);
         }
+        var discoveryReports = await _intelligence.LearnFromDiscoveryUniverseAsync(ct);
+        var dailyWinnersReport = await _intelligence.AnalyzeDailyTopGainersAsync(ct);
         var patterns = await _intelligence.RunPatternDiscoveryAsync(ct);
 
         var todayIst = string.IsNullOrWhiteSpace(tradingDateIst)

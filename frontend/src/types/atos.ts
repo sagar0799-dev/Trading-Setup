@@ -496,6 +496,45 @@ export interface SimilarPatternSearchResult {
   matchingEvents: MarketMemoryRecord[];
 }
 
+export interface DailyWinnerRecord {
+  id: string;
+  tradingDate: string;
+  rank: number;
+  symbol: string;
+  companyName: string;
+  sector: string;
+  closePrice: number;
+  previousClose: number;
+  returnPercent: number;
+  volume: number;
+  relativeVolume: number;
+  gapUpPercent: number;
+  volumeCompressionRatio: number;
+  isRangeBreakout: boolean;
+  heldAboveEma20: boolean;
+  rsi14: number;
+  winningConditionsCsv: string;
+  rootCauseAnalysis: string;
+  catalystSummary: string;
+  nextDayReturnPercent?: number | null;
+  analyzedAtUtc: string;
+}
+
+export interface WinningConditionStat {
+  condition: string;
+  occurrences: number;
+  sharePercent: number;
+  avgWinnerReturnPercent: number;
+}
+
+export interface DailyWinnersReport {
+  tradingDate: string;
+  availableDates: string[];
+  winners: DailyWinnerRecord[];
+  topConditions: WinningConditionStat[];
+  summary: string;
+}
+
 export interface MicrosoftAuthConfig {
   enabled: boolean;
   tenantId: string;

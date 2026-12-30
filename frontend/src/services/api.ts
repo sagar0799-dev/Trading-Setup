@@ -4,6 +4,7 @@ import type {
   AuthenticatedOperator,
   BacktestResult,
   BackgroundServiceHealth,
+  DailyWinnersReport,
   DashboardDto,
   DataSourceState,
   DiscoveredPattern,
@@ -170,6 +171,19 @@ export const api = {
     request<MarketMemoryRecord[]>(symbol ? `/api/intelligence/memory?symbol=${encodeURIComponent(symbol)}` : '/api/intelligence/memory'),
   getDiscoveredPatterns: () => request<DiscoveredPattern[]>('/api/intelligence/patterns'),
   discoverPatterns: () => request<DiscoveredPattern[]>('/api/intelligence/discover', { method: 'POST' }),
+  learnBreakoutSymbol: (symbol: string, catalyst = '') =>
+    request<{ symbol: string; candlesEvaluated: number; surgesLearnedCount: number; summary: string }>(
+      `/api/intelligence/learn/${encodeURIComponent(symbol)}${catalyst ? `?catalyst=${encodeURIComponent(catalyst)}` : ''}`,
+      { method: 'POST' },
+    ),
+  learnDiscoveryUniverse: () =>
+    request<{ symbol: string; surgesLearnedCount: number; summary: string }[]>('/api/intelligence/learn-universe', {
+      method: 'POST',
+    }),
+  getDailyWinners: (date = '') =>
+    request<DailyWinnersReport>(date ? `/api/intelligence/daily-winners?date=${encodeURIComponent(date)}` : '/api/intelligence/daily-winners'),
+  analyzeDailyWinners: () =>
+    request<DailyWinnersReport>('/api/intelligence/analyze-daily-winners', { method: 'POST' }),
   searchSimilarPatterns: (symbol: string) =>
     request<SimilarPatternSearchResult>(`/api/intelligence/similar/${encodeURIComponent(symbol)}`),
   getEventBusMetrics: () => request<{ publishedEventsCount: number; dispatchedHandlersCount: number }>('/api/intelligence/event-bus'),

@@ -142,6 +142,29 @@ public static class DatabaseSeeder
                         "Validated" INTEGER NOT NULL,
                         "DiscoveredAtUtc" TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS "DailyWinners" (
+                        "Id" TEXT NOT NULL PRIMARY KEY,
+                        "TradingDate" TEXT NOT NULL,
+                        "Rank" INTEGER NOT NULL,
+                        "Symbol" TEXT NOT NULL,
+                        "CompanyName" TEXT NOT NULL,
+                        "Sector" TEXT NOT NULL,
+                        "ClosePrice" TEXT NOT NULL,
+                        "PreviousClose" TEXT NOT NULL,
+                        "ReturnPercent" TEXT NOT NULL,
+                        "Volume" INTEGER NOT NULL,
+                        "RelativeVolume" TEXT NOT NULL,
+                        "GapUpPercent" TEXT NOT NULL,
+                        "VolumeCompressionRatio" TEXT NOT NULL,
+                        "IsRangeBreakout" INTEGER NOT NULL,
+                        "HeldAboveEma20" INTEGER NOT NULL,
+                        "Rsi14" TEXT NOT NULL,
+                        "WinningConditionsCsv" TEXT NOT NULL,
+                        "RootCauseAnalysis" TEXT NOT NULL,
+                        "CatalystSummary" TEXT NOT NULL,
+                        "NextDayReturnPercent" TEXT NULL,
+                        "AnalyzedAtUtc" TEXT NOT NULL
+                    );
                     """;
                 await createTables.ExecuteNonQueryAsync();
             }

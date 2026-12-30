@@ -85,13 +85,27 @@ public interface IRiskManagementEngine
 
 public sealed record PeerSnapshot(string Symbol, decimal Score, string Trend);
 
+public sealed record LearnedPatternContext(
+    int MatchedMemoriesCount,
+    decimal HistoricalWinRatePercent,
+    decimal AvgHistoricalReturnPercent,
+    string? BestArchetypeName,
+    decimal BestArchetypeWinRate,
+    decimal ArchetypeConfidence,
+    decimal ComputedRvol,
+    bool VolumeCompressionDetected,
+    bool IsEarlyBreakoutZone,
+    bool IsOverextended
+);
+
 public sealed record AiAnalysisRequest(
     string Symbol,
     MarketQuoteSnapshot Quote,
     IReadOnlyList<MarketCandle> Candles,
     IReadOnlyList<NewsArticle> News,
     SystemSettings Settings,
-    IReadOnlyList<PeerSnapshot>? Peers = null
+    IReadOnlyList<PeerSnapshot>? Peers = null,
+    LearnedPatternContext? LearnedContext = null
 );
 
 public sealed record AiAnalysisResponse(
