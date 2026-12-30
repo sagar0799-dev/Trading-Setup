@@ -336,8 +336,9 @@ public class AiServiceClient : IAiServiceClient
         var rrScore = 84m;
         var aiConf = Math.Round((tech + priceAction + volScore + flowScore + histScore) / 5m, 1);
 
-        // Omit unconfigured News feed weight so missing NewsAPI/GNews keys don't pull valid breakouts below 72-75%
-        var newsWeight = hasNews ? 0.10m : 0.00m;
+        // Only weight News when articles carry real directional sentiment; neutral/unconfigured feeds shouldn't pull valid breakouts below 72-75%
+        var hasDirectionalNews = hasNews && Math.Abs(newsAvg) >= 0.05m;
+        var newsWeight = hasDirectionalNews ? 0.10m : 0.00m;
         var weightSum = 0.15m + 0.15m + 0.15m + 0.10m + 0.10m + newsWeight + 0.10m + 0.05m + 0.05m + 0.05m + 0.10m;
         var finalScore = Math.Round(
             (tech * 0.15m + priceAction * 0.15m + volScore * 0.15m + flowScore * 0.10m +

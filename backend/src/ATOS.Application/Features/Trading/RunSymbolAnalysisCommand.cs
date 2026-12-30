@@ -65,9 +65,11 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
         }
 
         var candles = await _collector.GetOrFetchHistoricalCandlesAsync(symbol, _defaults.DefaultTimeframe, _defaults.AnalysisCandleCount, ct);
+        var newsCutoffUtc = DateTime.UtcNow.AddHours(-48);
         var news = await _db.NewsArticles
-            .Where(n => n.Symbol == symbol || n.Symbol == null)
-            .OrderByDescending(n => n.PublishedAtUtc)
+            .Where(n => n.PublishedAtUtc >= newsCutoffUtc && (n.Symbol == symbol || n.Symbol == null))
+            .OrderByDescending(n => n.Symbol == symbol)
+            .ThenByDescending(n => n.PublishedAtUtc)
             .Take(_defaults.RecentNewsLimit)
             .ToListAsync(ct);
 

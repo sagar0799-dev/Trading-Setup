@@ -66,9 +66,10 @@ public class TelemetryController : ControllerBase
     public async Task<IActionResult> RefreshDataSources(CancellationToken ct)
     {
         var quotes = await _collector.RefreshQuotesAsync(ct);
+        var news = await _collector.RefreshNewsAsync(ct);
         await _events.PublishAsync(EventCategory.DataSource, EventSeverity.Success, "MarketDataCollector",
-            "Data Feeds Refreshed", $"Updated live quotes for {quotes.Count} NSE symbols.", ct: ct);
-        return Ok(new { refreshed = quotes.Count });
+            "Data Feeds Refreshed", $"Updated live quotes for {quotes.Count} NSE symbols and {news.Count} news items.", ct: ct);
+        return Ok(new { refreshed = quotes.Count, newsCount = news.Count });
     }
 
     [HttpGet("events")]

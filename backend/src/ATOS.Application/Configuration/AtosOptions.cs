@@ -87,6 +87,19 @@ public sealed class GrowwProviderOptions : ProviderEndpointOptions
     public string DefaultProduct { get; set; } = "CNC";
 }
 
+public sealed class RssNewsOptions : ProviderEndpointOptions
+{
+    public string[] FeedUrls { get; set; } = Array.Empty<string>();
+    public bool IncludeGoogleNewsSymbolQuery { get; set; } = true;
+    public string GoogleNewsSearchUrlTemplate { get; set; } = string.Empty;
+    public int MaxArticleAgeHours { get; set; } = 36;
+    public int MaxArticlesPerFeed { get; set; } = 20;
+    public int MaxTotalArticles { get; set; } = 40;
+    public Dictionary<string, string[]> SymbolAliases { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string[] PositiveKeywords { get; set; } = Array.Empty<string>();
+    public string[] NegativeKeywords { get; set; } = Array.Empty<string>();
+}
+
 public sealed class ProvidersOptions
 {
     public const string SectionName = "Providers";
@@ -98,6 +111,7 @@ public sealed class ProvidersOptions
     public ProviderEndpointOptions TejHq { get; set; } = new();
     public ProviderEndpointOptions NewsApi { get; set; } = new();
     public ProviderEndpointOptions GNews { get; set; } = new();
+    public RssNewsOptions RssNews { get; set; } = new();
     public ProviderEndpointOptions AiService { get; set; } = new();
 }
 

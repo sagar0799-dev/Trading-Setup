@@ -199,9 +199,11 @@ public sealed class MarketIntelligenceEngine : IMarketIntelligenceEngine
             m => m.Symbol == quote.Symbol && m.EventDate == todayStr && m.MoveCategory == moveCat, ct);
         if (alreadyRecorded) return null;
 
+        var newsCutoffUtc = DateTime.UtcNow.AddHours(-48);
         var news = await _db.NewsArticles
-            .Where(n => n.Symbol == quote.Symbol || n.Symbol == null)
-            .OrderByDescending(n => n.PublishedAtUtc)
+            .Where(n => n.PublishedAtUtc >= newsCutoffUtc && (n.Symbol == quote.Symbol || n.Symbol == null))
+            .OrderByDescending(n => n.Symbol == quote.Symbol)
+            .ThenByDescending(n => n.PublishedAtUtc)
             .Take(3)
             .ToListAsync(ct);
 

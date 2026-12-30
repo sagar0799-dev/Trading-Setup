@@ -73,7 +73,8 @@ public static class DependencyInjection
         services.AddScoped<IMarketDataProvider, NseIndiaDataProvider>();
         services.AddScoped<IMarketDataProvider, TejHqDataProvider>();
 
-        // Real News Providers
+        // Real News Providers (zero-key live RSS first, plus optional NewsAPI & GNews)
+        services.AddScoped<INewsProvider, RssNewsProvider>();
         services.AddScoped<INewsProvider, NewsApiProvider>();
         services.AddScoped<INewsProvider, GNewsProvider>();
 

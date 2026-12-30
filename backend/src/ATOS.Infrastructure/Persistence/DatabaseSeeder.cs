@@ -274,18 +274,26 @@ public static class DatabaseSeeder
             );
         }
 
-        if (!await db.DataSourceStates.AnyAsync())
+        var desiredSources = new[]
         {
-            db.DataSourceStates.AddRange(
-                new DataSourceState { SourceName = "Shoonya API", Category = "Live Trading", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 1000, RateLimitTotal = 1000, RequestsToday = 0, RecentLogsJson = "[\"Waiting for Shoonya login or Paper Trading start\"]" },
-                new DataSourceState { SourceName = "Groww API", Category = "Live Trading", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 1000, RateLimitTotal = 1000, RequestsToday = 0, RecentLogsJson = "[\"Waiting for Groww Access Token\"]" },
-                new DataSourceState { SourceName = "Yahoo Finance", Category = "Historical & Quotes", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 2000, RateLimitTotal = 2000, RequestsToday = 0, RecentLogsJson = "[\"Waiting for first live quote/candle fetch\"]" },
-                new DataSourceState { SourceName = "NSE Bhavcopy", Category = "Historical & Delivery", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 500, RateLimitTotal = 500, RequestsToday = 0, RecentLogsJson = "[\"Waiting for NSE API fetch\"]" },
-                new DataSourceState { SourceName = "TejHQ", Category = "Historical", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 500, RateLimitTotal = 500, RequestsToday = 0, RecentLogsJson = "[\"Disabled or waiting for API key\"]" },
-                new DataSourceState { SourceName = "NewsAPI", Category = "News", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 100, RateLimitTotal = 100, RequestsToday = 0, RecentLogsJson = "[\"Waiting for NewsAPI key & poll\"]" },
-                new DataSourceState { SourceName = "GNews", Category = "News", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 100, RateLimitTotal = 100, RequestsToday = 0, RecentLogsJson = "[\"Waiting for GNews API key & poll\"]" },
-                new DataSourceState { SourceName = "Screener", Category = "Fundamentals", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 200, RateLimitTotal = 200, RequestsToday = 0, RecentLogsJson = "[\"Waiting for fundamental sync\"]" }
-            );
+            new DataSourceState { SourceName = "Shoonya API", Category = "Live Trading", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 1000, RateLimitTotal = 1000, RequestsToday = 0, RecentLogsJson = "[\"Waiting for Shoonya login or Paper Trading start\"]" },
+            new DataSourceState { SourceName = "Groww API", Category = "Live Trading", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 1000, RateLimitTotal = 1000, RequestsToday = 0, RecentLogsJson = "[\"Waiting for Groww Access Token\"]" },
+            new DataSourceState { SourceName = "Yahoo Finance", Category = "Historical & Quotes", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 2000, RateLimitTotal = 2000, RequestsToday = 0, RecentLogsJson = "[\"Waiting for first live quote/candle fetch\"]" },
+            new DataSourceState { SourceName = "NSE Bhavcopy", Category = "Historical & Delivery", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 500, RateLimitTotal = 500, RequestsToday = 0, RecentLogsJson = "[\"Waiting for NSE API fetch\"]" },
+            new DataSourceState { SourceName = "TejHQ", Category = "Historical", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 500, RateLimitTotal = 500, RequestsToday = 0, RecentLogsJson = "[\"Disabled or waiting for API key\"]" },
+            new DataSourceState { SourceName = "Financial RSS", Category = "News", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 1000, RateLimitTotal = 1000, RequestsToday = 0, RecentLogsJson = "[\"Live zero-key Indian financial RSS feeds armed\"]" },
+            new DataSourceState { SourceName = "NewsAPI", Category = "News", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 100, RateLimitTotal = 100, RequestsToday = 0, RecentLogsJson = "[\"Waiting for NewsAPI key & poll\"]" },
+            new DataSourceState { SourceName = "GNews", Category = "News", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 100, RateLimitTotal = 100, RequestsToday = 0, RecentLogsJson = "[\"Waiting for GNews API key & poll\"]" },
+            new DataSourceState { SourceName = "Screener", Category = "Fundamentals", Status = DataSourceStatus.Disconnected, LatencyMs = 0, LastUpdateUtc = DateTime.UtcNow, RateLimitRemaining = 200, RateLimitTotal = 200, RequestsToday = 0, RecentLogsJson = "[\"Waiting for fundamental sync\"]" }
+        };
+        var existingSourceSet = (await db.DataSourceStates.Select(d => d.SourceName).ToListAsync())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var src in desiredSources)
+        {
+            if (!existingSourceSet.Contains(src.SourceName))
+            {
+                db.DataSourceStates.Add(src);
+            }
         }
 
         var existingSvcs = await db.BackgroundServiceHealths.Select(b => b.ServiceName).ToListAsync();
