@@ -175,6 +175,7 @@ public sealed class UpdateSettingsCommandHandler : IRequestHandler<UpdateSetting
         else
         {
             var u = request.Updated;
+            var capitalChanged = current.TotalCapital != u.TotalCapital && u.TotalCapital > 0;
             current.TotalCapital = u.TotalCapital;
             current.MaxDailyLossPercent = Math.Clamp(u.MaxDailyLossPercent, 0.1m, 5.0m);
             current.MinDailyTargetPercent = u.MinDailyTargetPercent;
@@ -223,6 +224,21 @@ public sealed class UpdateSettingsCommandHandler : IRequestHandler<UpdateSetting
             current.NotificationWebhookUrl = u.NotificationWebhookUrl;
             current.TrackedSymbolsCsv = u.TrackedSymbolsCsv;
             current.UpdatedAtUtc = DateTime.UtcNow;
+
+            if (capitalChanged)
+            {
+                var todayIst = DateTime.UtcNow.AddHours(5.5).ToString("yyyy-MM-dd");
+                var todaySession = await _db.DailySessions.FirstOrDefaultAsync(s => s.TradingDate == todayIst, ct);
+                if (todaySession != null)
+                {
+                    todaySession.StartingCapital = current.TotalCapital;
+                    todaySession.RealizedPnl = 0m;
+                    todaySession.DailyLossLimitReached = false;
+                    todaySession.DailyTargetReached = false;
+                    todaySession.TradingHalted = false;
+                    todaySession.HaltReason = null;
+                }
+            }
         }
 
         await _db.SaveChangesAsync(ct);

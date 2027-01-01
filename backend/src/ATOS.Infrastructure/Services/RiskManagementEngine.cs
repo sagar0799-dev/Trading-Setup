@@ -174,6 +174,25 @@ public class RiskManagementEngine : IRiskManagementEngine
         {
             settings.KillSwitchActive = false;
             settings.UpdatedAtUtc = DateTime.UtcNow;
+
+            var todayIst = DateTime.UtcNow.AddHours(5.5).ToString("yyyy-MM-dd");
+            var session = await _db.DailySessions.FirstOrDefaultAsync(s => s.TradingDate == todayIst, ct);
+            if (session != null && session.StartingCapital > 0 && settings.TotalCapital > 0 && session.StartingCapital != settings.TotalCapital)
+            {
+                // Capital was resized mid-day (e.g. INR 10L -> INR 10k); re-anchor today's risk cap cleanly without altering TradeLedgers
+                session.StartingCapital = settings.TotalCapital;
+                session.RealizedPnl = 0m;
+                session.DailyLossLimitReached = false;
+                session.DailyTargetReached = false;
+                session.TradingHalted = false;
+                session.HaltReason = null;
+            }
+            else if (session != null && session.TradingHalted && !session.DailyLossLimitReached && !session.DailyTargetReached)
+            {
+                session.TradingHalted = false;
+                session.HaltReason = null;
+            }
+
             await _db.SaveChangesAsync(ct);
         }
 

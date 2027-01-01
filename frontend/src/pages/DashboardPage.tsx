@@ -77,6 +77,16 @@ export function DashboardPage({
     }
   };
 
+  const handleResetKillSwitch = async () => {
+    setBusy(true);
+    try {
+      await api.toggleKillSwitch(false, 'Operator Reset Kill Switch from Dashboard');
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleClosePosition = async (id: string) => {
     setBusy(true);
     try {
@@ -200,7 +210,7 @@ export function DashboardPage({
             <AlertOctagon className="h-5 w-5 text-rose-400" />
             <span>TRADING HALTED: {dashboard.haltReason || 'Emergency Kill Switch Engaged'}</span>
           </div>
-          <Button size="sm" variant="secondary" onClick={handleKillSwitch} disabled={busy}>
+          <Button size="sm" variant="secondary" onClick={handleResetKillSwitch} disabled={busy}>
             Reset Kill Switch
           </Button>
         </div>
