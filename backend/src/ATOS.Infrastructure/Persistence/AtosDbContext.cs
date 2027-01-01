@@ -49,6 +49,7 @@ public class AtosDbContext : DbContext, IAtosDbContext, IDataProtectionKeyContex
         var memoryChanged = false;
         var newsChanged = false;
         List<MarketQuoteSnapshot>? changedQuotes = null;
+        HashSet<string>? changedCandleSymbols = null;
 
         if (_runtimeCache != null)
         {
@@ -78,6 +79,10 @@ public class AtosDbContext : DbContext, IAtosDbContext, IDataProtectionKeyContex
                         changedQuotes ??= new List<MarketQuoteSnapshot>();
                         changedQuotes.Add(quote);
                         break;
+                    case MarketCandle candle:
+                        changedCandleSymbols ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        changedCandleSymbols.Add(candle.Symbol);
+                        break;
                 }
             }
         }
@@ -93,6 +98,10 @@ public class AtosDbContext : DbContext, IAtosDbContext, IDataProtectionKeyContex
             if (changedQuotes is { Count: > 0 })
             {
                 _runtimeCache.UpsertQuotes(changedQuotes);
+            }
+            if (changedCandleSymbols is { Count: > 0 })
+            {
+                _runtimeCache.InvalidateCandles(changedCandleSymbols);
             }
         }
 

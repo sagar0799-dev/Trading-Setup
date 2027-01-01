@@ -405,7 +405,9 @@ export function DashboardPage({
                     entryPrice: p.averageEntryPrice,
                     currentPrice: p.currentPrice,
                     unrealizedPnl: p.unrealizedPnl,
-                    returnPercent: p.averageEntryPrice > 0 ? Number((((p.currentPrice - p.averageEntryPrice) / p.averageEntryPrice) * 100).toFixed(2)) : 0,
+                    returnPercent: p.averageEntryPrice > 0
+                      ? Number((((p.side.toUpperCase() === 'SELL' ? (p.averageEntryPrice - p.currentPrice) : (p.currentPrice - p.averageEntryPrice)) / p.averageEntryPrice) * 100).toFixed(2))
+                      : 0,
                     stopLoss: p.stopLoss,
                     targetPrice: p.targetPrice,
                     trailingStop: p.trailingStop,
@@ -422,7 +424,7 @@ export function DashboardPage({
                       <span className="font-bold text-slate-100">{pos.symbol}</span>
                       <Badge variant="muted">{pos.sector}</Badge>
                       <Badge variant={pos.side.toUpperCase() === 'BUY' ? 'success' : 'danger'}>
-                        {pos.side.toUpperCase()}
+                        {pos.side.toUpperCase() === 'SELL' ? 'SHORT SELL' : pos.side.toUpperCase()}
                       </Badge>
                     </div>
                     <span className={`font-mono font-bold ${pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -479,7 +481,7 @@ export function DashboardPage({
             onClick={async () => {
               setScanningAi(true);
               try {
-                await api.analyzeAllSymbols(false);
+                await api.analyzeAllSymbols(Boolean(settings?.autoTradingEnabled));
                 onRefresh();
               } finally {
                 setScanningAi(false);

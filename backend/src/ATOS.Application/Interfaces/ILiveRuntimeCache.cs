@@ -44,4 +44,11 @@ public interface ILiveRuntimeCache
 
     bool ShouldFlushQuotesToDb(int flushIntervalMinutes);
     void MarkQuotesFlushedToDb();
+
+    IReadOnlyList<MarketCandle>? TryGetCandles(string symbol, string timeframe, int maxAgeSeconds);
+    void UpsertCandles(string symbol, string timeframe, IReadOnlyList<MarketCandle> candles);
+    void InvalidateCandles(IEnumerable<string> symbols);
+
+    void RequestImmediateTradeScan();
+    Task WaitForTradeScanSignalAsync(TimeSpan timeout, CancellationToken ct);
 }

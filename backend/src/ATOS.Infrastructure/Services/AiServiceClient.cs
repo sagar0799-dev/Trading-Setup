@@ -247,12 +247,18 @@ public class AiServiceClient : IAiServiceClient
         }
         tech = Math.Clamp(tech, 20m, 95m);
 
+        var isLowRvolExhausted = (bullishBias && rsi > 75m && rvol < 1.8m && request.Quote.BidAskImbalance < 18m)
+            || (bearishBias && rsi < 25m && rvol < 1.8m && request.Quote.BidAskImbalance > -18m);
+        if (isLowRvolExhausted)
+        {
+            tech = Math.Max(60m, tech - 10m);
+        }
+        var exhaustionPenalty = (lc?.IsOverextended == true ? 18m : 0m) + (isLowRvolExhausted ? 16m : 0m);
         var earlyBreakoutBonus = (lc?.IsEarlyBreakoutZone == true && bullishBias) ? 10m : 0m;
-        var overextendedPenalty = (lc?.IsOverextended == true) ? 18m : 0m;
         var priceAction = bearishBias
-            ? Math.Clamp(55m + Math.Abs(request.Quote.ChangePercent) * 10m, 25m, 95m)
+            ? Math.Clamp(55m + Math.Abs(request.Quote.ChangePercent) * 10m - exhaustionPenalty, 25m, 95m)
             : bullishBias
-                ? Math.Clamp(55m + request.Quote.ChangePercent * 10m + earlyBreakoutBonus - overextendedPenalty, 25m, 95m)
+                ? Math.Clamp(55m + request.Quote.ChangePercent * 10m + earlyBreakoutBonus - exhaustionPenalty, 25m, 95m)
                 : 50m;
 
         // Score strictly by real RVOL (never reward dead sideways volume just because shares > 500k)
@@ -328,7 +334,7 @@ public class AiServiceClient : IAiServiceClient
                 ? Math.Round(70m + (1m - peerBullRatio) * 18m, 1)
                 : 48m;
         var atrPct = ltp > 0 ? (atr / ltp) * 100m : 1.0m;
-        var volRegimeScore = lc?.IsOverextended == true
+        var volRegimeScore = (lc?.IsOverextended == true || isLowRvolExhausted)
             ? 35m
             : (bullishBias || bearishBias) && atrPct >= 0.2m && atrPct <= 3.5m
                 ? 78m
@@ -347,7 +353,7 @@ public class AiServiceClient : IAiServiceClient
 
         var criticalGatesPass = (bullishBias || bearishBias)
             && tech >= 68m
-            && volScore >= 62m
+            && volScore >= 66m
             && histScore >= 52m
             && lc?.IsOverextended != true
             && finalScore >= request.Settings.ConfidenceThreshold;

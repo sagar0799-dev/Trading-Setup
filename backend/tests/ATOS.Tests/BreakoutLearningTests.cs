@@ -283,4 +283,71 @@ public class BreakoutLearningTests : IClassFixture<TradingApiWebFactory>
         var opened = await db.Positions.AnyAsync(p => p.Symbol == coolSym && p.IsOpen);
         Assert.False(opened);
     }
+
+    [Fact]
+    public async Task OverboughtLowRvolSetup_DoesNotInheritUnmatchedBreakoutPattern_ReturnsNoTrade()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AtosDbContext>();
+        var mediator = scope.ServiceProvider.GetRequiredService<MediatR.ISender>();
+
+        // Seed a validated 100% WR breakout pattern in DB to ensure non-breakout setups don't falsely inherit it
+        if (!await db.DiscoveredPatterns.AnyAsync(p => p.Validated))
+        {
+            db.DiscoveredPatterns.Add(new DiscoveredPattern
+            {
+                PatternName = "Strategy: Post-Compression Volume Breakout",
+                Description = "Test validated pattern",
+                WinRatePercent = 100m,
+                ConfidenceScore = 90m,
+                OccurrencesCount = 11,
+                Validated = true
+            });
+        }
+
+        var settings = await db.SystemSettings.FirstAsync();
+        settings.ConfidenceThreshold = 74m;
+
+        var sym = $"EXH{Guid.NewGuid():N}"[..10].ToUpperInvariant();
+        db.MarketQuotes.Add(new MarketQuoteSnapshot
+        {
+            Symbol = sym,
+            Exchange = "NSE",
+            Ltp = 1424m,
+            Open = 1393.8m,
+            High = 1426m,
+            Low = 1392m,
+            PreviousClose = 1401.7m,
+            ChangePercent = 1.47m,
+            Volume = 400_000,
+            Vwap = 1412.5m,
+            Trend = "Bullish"
+        });
+
+        // Realistic intraday climb (~60% up bars, RSI > 76) on weak ~1.1x RVOL without genuine RVOL breakout
+        var t0 = DateTime.UtcNow.AddHours(-2);
+        decimal price = 1396m;
+        for (var i = 0; i < 16; i++)
+        {
+            var step = (i % 3 == 1 && i < 12) ? -0.4m : 2.3m;
+            var open = price;
+            price += step;
+            db.MarketCandles.Add(new MarketCandle
+            {
+                Symbol = sym,
+                Timeframe = "5m",
+                TimestampUtc = t0.AddMinutes(i * 5),
+                Open = open,
+                High = Math.Max(open, price) + 1.0m,
+                Low = Math.Min(open, price) - 1.0m,
+                Close = price,
+                Volume = i == 15 ? 110_000L : 100_000L
+            });
+        }
+        await db.SaveChangesAsync();
+
+        var decision = await mediator.Send(new RunSymbolAnalysisCommand(sym, ExecuteIfApproved: false));
+        Assert.Equal(TradeDirection.NoTrade, decision.Decision);
+        Assert.DoesNotContain("Post-Compression Volume Breakout", decision.PatternMatchSummary);
+    }
 }

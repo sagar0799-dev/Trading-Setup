@@ -189,6 +189,14 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
 
         if (executionPermitted
             && existingOpen == null
+            && finalDecision == TradeDirection.Sell
+            && !_defaults.AllowShortSelling)
+        {
+            return decision;
+        }
+
+        if (executionPermitted
+            && existingOpen == null
             && finalDecision != TradeDirection.NoTrade
             && riskResult.Allowed)
         {
@@ -373,10 +381,9 @@ public sealed class RunSymbolAnalysisCommandHandler : IRequestHandler<RunSymbolA
             .Take(10)
             .ToList();
 
-        var matchedPattern = validatedPatterns.FirstOrDefault(p =>
-            !string.IsNullOrWhiteSpace(candidateArchetype)
-            && p.PatternName.Contains(candidateArchetype, StringComparison.OrdinalIgnoreCase))
-            ?? validatedPatterns.FirstOrDefault();
+        var matchedPattern = !string.IsNullOrWhiteSpace(candidateArchetype)
+            ? validatedPatterns.FirstOrDefault(p => p.PatternName.Contains(candidateArchetype, StringComparison.OrdinalIgnoreCase))
+            : null;
 
         return new LearnedPatternContext(
             matchedCount,

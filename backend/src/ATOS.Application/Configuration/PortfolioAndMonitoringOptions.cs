@@ -61,4 +61,5 @@ public sealed class MonitoringOptions
     public int OffHoursPollIntervalSeconds { get; set; } = 300;
     public bool KeepLiveTelemetryInMemory { get; set; } = false;
     public int QuoteDbFlushIntervalMinutes { get; set; } = 0;
+    public int CandleCacheSeconds { get; set; } = 45;
 }

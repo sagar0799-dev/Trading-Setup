@@ -16,7 +16,9 @@ public sealed class InMemoryLiveRuntimeCache : ILiveRuntimeCache
     private readonly ConcurrentDictionary<string, BackgroundServiceHealth> _serviceHealths = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (DataSourceStatus Status, double LatencyMs, DateTime LastUpdateUtc, int RequestsToday, string? LastError, string RecentLogsJson)> _dataSourceTelemetry = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, MarketQuoteSnapshot> _quotes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (DateTime FetchedAtUtc, IReadOnlyList<MarketCandle> Candles)> _candles = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _seenNewsTitles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _tradeScanSignal = new(0, 1);
 
     private readonly object _stateLock = new();
     private SystemSettings? _cachedSettings;
@@ -221,5 +223,52 @@ public sealed class InMemoryLiveRuntimeCache : ILiveRuntimeCache
     public void MarkQuotesFlushedToDb()
     {
         lock (_stateLock) _lastQuotesDbFlushUtc = DateTime.UtcNow;
+    }
+
+    public IReadOnlyList<MarketCandle>? TryGetCandles(string symbol, string timeframe, int maxAgeSeconds)
+    {
+        if (maxAgeSeconds <= 0) return null;
+        var key = $"{symbol.ToUpperInvariant()}:{timeframe}";
+        if (_candles.TryGetValue(key, out var entry)
+            && (DateTime.UtcNow - entry.FetchedAtUtc).TotalSeconds <= maxAgeSeconds
+            && entry.Candles.Count > 0)
+        {
+            return entry.Candles;
+        }
+        return null;
+    }
+
+    public void UpsertCandles(string symbol, string timeframe, IReadOnlyList<MarketCandle> candles)
+    {
+        if (candles.Count == 0) return;
+        var key = $"{symbol.ToUpperInvariant()}:{timeframe}";
+        _candles[key] = (DateTime.UtcNow, candles.ToList());
+    }
+
+    public void InvalidateCandles(IEnumerable<string> symbols)
+    {
+        foreach (var sym in symbols.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var prefix = $"{sym.ToUpperInvariant()}:";
+            foreach (var key in _candles.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                _candles.TryRemove(key, out _);
+            }
+        }
+    }
+
+    public void RequestImmediateTradeScan()
+    {
+        if (_tradeScanSignal.CurrentCount == 0)
+        {
+            try { _tradeScanSignal.Release(); } catch (SemaphoreFullException) { }
+        }
+    }
+
+    public async Task WaitForTradeScanSignalAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        if (timeout <= TimeSpan.Zero) return;
+        try { await _tradeScanSignal.WaitAsync(timeout, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
     }
 }

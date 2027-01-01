@@ -155,6 +155,11 @@ public class MarketDataCollector : IMarketDataCollector
 
         _runtimeCache?.UpsertQuotes(quotes);
 
+        if (quotes.Any(q => Math.Abs(q.ChangePercent) >= 1.0m || q.LatestAiScore >= 68m))
+        {
+            _runtimeCache?.RequestImmediateTradeScan();
+        }
+
         if (shouldWriteQuotesToDb)
         {
             await _db.SaveChangesAsync(ct);
@@ -210,6 +215,33 @@ public class MarketDataCollector : IMarketDataCollector
         var tf = string.IsNullOrWhiteSpace(timeframe) ? _defaults.DefaultTimeframe : timeframe;
         var limit = count > 0 ? count : _defaults.DefaultCandleLookbackCount;
 
+        // 0. Fast path: return recently synced candles and overlay live LTP onto the active candle bar
+        var cachedCandles = _runtimeCache?.TryGetCandles(sym, tf, _monitoringOpts.CandleCacheSeconds);
+        if (cachedCandles is { Count: > 0 })
+        {
+            var result = cachedCandles.TakeLast(limit).ToList();
+            var liveQuote = _runtimeCache?.GetQuotesSnapshot().FirstOrDefault(q => q.Symbol == sym);
+            if (liveQuote is { Ltp: > 0 } && result.Count > 0)
+            {
+                var last = result[^1];
+                result[^1] = new MarketCandle
+                {
+                    Symbol = last.Symbol,
+                    Exchange = last.Exchange,
+                    Timeframe = last.Timeframe,
+                    TimestampUtc = last.TimestampUtc,
+                    Open = last.Open,
+                    High = Math.Max(last.High, liveQuote.Ltp),
+                    Low = Math.Min(last.Low, liveQuote.Ltp),
+                    Close = liveQuote.Ltp,
+                    Volume = Math.Max(last.Volume, liveQuote.Volume > 0 && last.Volume == 0 ? liveQuote.Volume : last.Volume),
+                    DeliveryPercent = last.DeliveryPercent,
+                    Provider = last.Provider
+                };
+            }
+            return result;
+        }
+
         // 1. Attempt live fetch from configured historical providers (Yahoo Finance, TejHQ, etc.)
         foreach (var provider in _marketProviders.Where(p => p.IsEnabled && p.SupportsHistoricalCandles))
         {
@@ -251,7 +283,12 @@ public class MarketDataCollector : IMarketDataCollector
             .Take(limit)
             .ToListAsync(ct);
 
-        return stored.OrderBy(c => c.TimestampUtc).ToList();
+        var storedOrdered = stored.OrderBy(c => c.TimestampUtc).ToList();
+        if (storedOrdered.Count > 0)
+        {
+            _runtimeCache?.UpsertCandles(sym, tf, storedOrdered);
+        }
+        return storedOrdered;
     }
 
     public async Task<IReadOnlyList<NewsArticle>> RefreshNewsAsync(CancellationToken ct = default)

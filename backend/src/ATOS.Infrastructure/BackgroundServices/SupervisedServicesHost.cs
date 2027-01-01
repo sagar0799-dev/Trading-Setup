@@ -125,12 +125,19 @@ public sealed class SupervisedServicesHost : BackgroundService
             var delay = serviceName switch
             {
                 "Market Data Service" or "Position Monitor" or "Risk Manager" or "Event Bus" => baseInterval,
-                "Autonomous Execution Service" => TimeSpan.FromSeconds(Math.Max(10, _monitoringOpts.AutoTradeScanIntervalSeconds)),
+                "Autonomous Execution Service" => TimeSpan.FromSeconds(Math.Max(5, _monitoringOpts.AutoTradeScanIntervalSeconds)),
                 "News Service" => TimeSpan.FromSeconds(Math.Max(10, _intelOpts.NewsPollIntervalSeconds)),
                 "Pattern Discovery Service" => TimeSpan.FromSeconds(Math.Max(30, _intelOpts.CorporateAnnouncementsPollIntervalSeconds)),
                 _ => TimeSpan.FromSeconds(Math.Max(10, _monitoringOpts.PollIntervalSeconds * 2))
             };
-            await Task.Delay(delay, stoppingToken);
+            if (serviceName == "Autonomous Execution Service")
+            {
+                await _runtimeCache.WaitForTradeScanSignalAsync(delay, stoppingToken);
+            }
+            else
+            {
+                await Task.Delay(delay, stoppingToken);
+            }
         }
     }
 
@@ -378,13 +385,20 @@ public sealed class SupervisedServicesHost : BackgroundService
             .Distinct()
             .ToList();
 
+        var baseTrackedSet = tracked.ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (_intelOpts.AutoPromoteMoversToWatchlist && !string.IsNullOrWhiteSpace(_intelOpts.DiscoveryUniverseCsv))
         {
             var discoverySyms = _intelOpts.DiscoveryUniverseCsv
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(s => s.ToUpperInvariant());
+                .Select(s => s.ToUpperInvariant())
+                .Where(s =>
+                {
+                    var q = allQuotes.FirstOrDefault(x => x.Symbol == s);
+                    return q == null || Math.Abs(q.ChangePercent) >= 1.2m || q.LatestAiScore >= 65m;
+                });
             tracked = tracked.Concat(discoverySyms).Distinct().ToList();
         }
+        _ = baseTrackedSet;
 
         var orderedSymbols = openSymbols
             .Concat(tracked.Where(s => !openSymbols.Contains(s))

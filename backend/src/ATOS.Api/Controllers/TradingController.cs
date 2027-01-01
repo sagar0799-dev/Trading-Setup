@@ -67,7 +67,7 @@ public class TradingController : ControllerBase
         {
             try
             {
-                var decision = await _mediator.Send(new RunSymbolAnalysisCommand(sym, execute, IsAutonomous: false), ct);
+                var decision = await _mediator.Send(new RunSymbolAnalysisCommand(sym, execute, IsAutonomous: execute), ct);
                 decisions.Add(decision);
             }
             catch

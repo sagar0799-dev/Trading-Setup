@@ -42,6 +42,7 @@ public sealed class TradingDefaultsOptions
     public string TradingEndIst { get; set; } = "15:00";
     public bool PaperTradingMode { get; set; } = true;
     public bool AutoTradingEnabled { get; set; } = false;
+    public bool AllowShortSelling { get; set; } = true;
 }
 
 /// <summary>
